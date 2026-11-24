@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Redis burst lease refreshes for requests that outlast the initial lease.
 - Native Node.js regression and storage conformance tests.
 - Automatic npm publishing when an unpublished package version is pushed to `main`.
+- Docs7 documentation site (`docs7/`) so the docs can be hosted on Docs7.
 
 ### Fixed
 
