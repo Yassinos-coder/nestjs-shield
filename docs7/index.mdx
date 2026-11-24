@@ -1,0 +1,82 @@
+---
+title: Introduction
+description: Protect your NestJS API in one module with rate limiting, automatic bans, IP lists, bot and scanner blocking, and an admin dashboard.
+---
+
+nestjs-shield protects a NestJS API in one module. It gives you rate limiting, automatic bans, IP lists, bot and scanner blocking, and a built-in admin dashboard, with no extra services required.
+
+```ts
+// app.module.ts
+@Module({ imports: [ShieldModule.forEnv()] })
+export class AppModule {}
+```
+
+That is a working setup: every route is rate limited, repeat abusers are banned for a while, and scanners hitting `/.env` or `/wp-login.php` are caught. Everything is tuned from environment variables.
+
+## Install
+
+```bash
+npm install nestjs-shield
+npm install ioredis   # only if you want Redis (recommended for more than one server)
+```
+
+Needs Node 18+ and NestJS 9, 10, 11 or 12 on the Express adapter (NestJS 12 needs Node 20+). It is also published to GitHub Packages as `@yassinos-coder/nestjs-shield`.
+
+## Quick start
+
+### Option 1: environment variables (recommended)
+
+```ts
+import { ShieldModule } from 'nestjs-shield';
+
+@Module({
+  imports: [ShieldModule.forEnv()],
+})
+export class AppModule {}
+```
+
+```env
+# .env: all optional, these are the defaults
+SHIELD_LIMIT=60                 # requests allowed per window, per client
+SHIELD_TTL=60000                # window length in milliseconds
+SHIELD_TRUST_PROXY=cloudflare   # see "Behind a proxy"
+REDIS_URL=redis://localhost:6379   # leave empty to keep counters in memory
+```
+
+The full list of variables is in [Configuration](/configuration).
+
+### Option 2: configure in code
+
+```ts
+ShieldModule.forRoot({
+  trustProxy: 'cloudflare',
+  rateLimit: { limit: 60, ttl: 60_000 },
+  autoBan: { threshold: 10, window: 60_000, banDuration: 5 * 60_000 },
+  probes: true,
+});
+```
+
+### Option 3: configure from your own config service
+
+```ts
+ShieldModule.forRootAsync({
+  imports: [ConfigModule],
+  inject: [ConfigService],
+  useFactory: (config: ConfigService) => ({
+    trustProxy: 'cloudflare',
+    storage: { type: 'redis', url: config.getOrThrow('REDIS_URL') },
+    rateLimit: { limit: config.get('RATE_LIMIT', 60), ttl: 60_000 },
+  }),
+});
+```
+
+### Option 4: middleware style, from main.ts
+
+```ts
+import { Shield } from 'nestjs-shield';
+
+const app = await NestFactory.create(AppModule);
+Shield.applyTo(app, { rateLimit: { limit: 60, ttl: 60_000 } });
+```
+
+You can combine this with `ShieldModule`; the module's configuration is then reused.

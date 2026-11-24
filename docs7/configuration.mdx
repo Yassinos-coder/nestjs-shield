@@ -1,0 +1,93 @@
+---
+title: Configuration
+description: Environment variables used by forEnv() and the full option reference for forRoot and forRootAsync.
+---
+
+## Environment variables
+
+Used by `ShieldModule.forEnv()`.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `SHIELD_ENABLED` | `true` | Set `false` to switch the shield off |
+| `SHIELD_LIMIT` | `60` | Requests allowed per window, per client |
+| `SHIELD_TTL` | `60000` | Window length in milliseconds |
+| `SHIELD_ALGORITHM` | `token-bucket` | `token-bucket`, `sliding-window`, `sliding-window-log`, `fixed-window`, `leaky-bucket` |
+| `SHIELD_TRUST_PROXY` | off | `cloudflare`, `true`, or a number of proxy hops |
+| `SHIELD_AUTOBAN_THRESHOLD` | `10` | Rejections inside the window that trigger a ban |
+| `SHIELD_AUTOBAN_WINDOW` | `60000` | Window for counting rejections, in ms |
+| `SHIELD_AUTOBAN_DURATION` | `300000` | First ban length in ms (doubles on repeat offences) |
+| `SHIELD_BURST_MAX` | off | Max concurrent requests per IP |
+| `SHIELD_MAX_BODY_BYTES` | off | Max request body size |
+| `SHIELD_PROBES` | `true` | Count scanner probes toward auto-ban |
+| `SHIELD_SKIP_PATHS` | health checks | Comma-separated paths the shield ignores |
+| `SHIELD_REDIS_URL` or `REDIS_URL` | memory | Use Redis for counters and bans |
+| `SHIELD_DASH` | off | `true` turns on the [admin dashboard](/dashboard) |
+| `SHIELD_ADMIN_USER`, `SHIELD_ADMIN_PASSWORD` | none | Dashboard login (required when the dashboard is on) |
+| `SHIELD_ADMIN_SECRET` | derived | Optional key that signs the dashboard session cookie |
+
+Anything you pass to `forEnv()` overrides the environment, for example `ShieldModule.forEnv({ userAgent: { requirePresent: true } })`.
+
+## Full option reference
+
+For `forRoot` and `forRootAsync`:
+
+```ts
+ShieldModule.forRoot({
+  enabled: true,                      // master switch
+
+  // ---- who is the client? -------------------------------------------------
+  trustProxy: 'cloudflare',           // false | true | number | 'cloudflare'
+  ipHeader: 'fly-client-ip',          // read the IP from this header instead
+  ipResolver: (req) => '...',         // or compute it yourself
+
+  // ---- where counters live ------------------------------------------------
+  storage: 'memory',                  // default. Or { type: 'memory', maxKeys: 100_000 }
+  // storage: { type: 'redis', url: process.env.REDIS_URL },        // library manages the connection
+  // storage: { type: 'redis', client: myIoredisClient },           // or bring your own client
+  // storage: { type: 'redis', url, failOpen: false },              // opt out of the memory fallback
+  banStorage: undefined,              // keep bans in a different store than counters
+
+  // ---- the layers (all optional) -----------------------------------------
+  rateLimit: {
+    algorithm: 'token-bucket',        // see Algorithms in the reference
+    limit: 60,                        // requests per window
+    ttl: 60_000,                      // window, ms
+    keyBy: 'ip',                      // 'ip' | { header: 'x-api-key' } | (req) => string
+    skip: (req) => false,             // exempt some requests from the limit only
+    headers: true,                    // send RateLimit-* headers
+    standardHeaders: 'draft-7',       // or 'draft-6' (X-RateLimit-*)
+  },
+  autoBan: {
+    threshold: 10,                    // rejections that trigger a ban...
+    window: 60_000,                   // ...within this many ms
+    banDuration: 300_000,             // first ban, ms
+    escalate: true,                   // double on every repeat
+    maxBanDuration: 86_400_000,       // cap for escalated bans
+  },
+  whitelist: { ips: [], cidrs: [] },  // skip every check
+  blacklist: { ips: [], cidrs: [], statusCode: 403 },
+  userAgent: { block: [/curl/i], allow: [/googlebot/i], requirePresent: true },
+  burst: { maxConcurrent: 50 },
+  payload: { maxBodyBytes: 1_000_000, maxHeaderBytes: 16_384 },
+  slowDown: { delayAfter: 30, delayMs: (hit) => hit * 50, maxDelayMs: 2_000 },
+
+  // ---- extras -------------------------------------------------------------
+  skipPaths: ['/health', '/metrics*'], // ignored entirely. '*' at the end = prefix. [] disables the defaults
+  probes: true,                       // count scanner hits (true, or { paths: [...] })
+  rules: { load: async () => ({ blacklist: { ips: [...] } }), refreshMs: 30_000 },
+
+  // ---- observability ------------------------------------------------------
+  response: {
+    rateLimit429: { message: 'Slow down', code: 'RATE_LIMITED', includeRetryAfter: true },
+    blocked403:   { message: 'Forbidden', code: 'BLOCKED' },
+    payload413:   { message: 'Too large', code: 'TOO_LARGE' },
+    onReject: (req, res, info) => {},  // { layer, ip, reason, status, retryAfterMs? }
+  },
+  onEvent: (event) => {},             // reject, ban, unban and storage health events
+
+  admin: { attackModeFactor: 5, maxEvents: 500 },   // dashboard tuning
+});
+```
+
+Every option has a short description in your editor too (hover over it).

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://context7.com/schema/docs7.json",
+  "name": "nestjs-shield",
+  "colors": {
+    "primary": "#E0234E"
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Getting started",
+        "pages": ["index", "behind-a-proxy", "protections"]
+      },
+      {
+        "group": "Guides",
+        "pages": ["configuration", "recipes", "dashboard"]
+      },
+      {
+        "group": "Reference",
+        "pages": ["reference", "troubleshooting"]
+      }
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+---
+title: Behind a proxy
+description: Tell the shield how to find the real visitor IP when your app runs behind Cloudflare, Railway, Render, nginx or a load balancer.
+---
+
+If your app runs behind Cloudflare, Railway, Render, nginx or any load balancer, the shield must be told how to find the real visitor IP. Without this every visitor looks like the proxy, and they all share one rate limit and one ban.
+
+| Your setup | Set |
+| --- | --- |
+| Cloudflare, Railway, Render | `trustProxy: 'cloudflare'` |
+| One reverse proxy (nginx, Caddy, a load balancer) | `trustProxy: 1` |
+| Two proxies in a row | `trustProxy: 2` |
+| A platform with its own header (Fly.io, ...) | `ipHeader: 'fly-client-ip'` |
+| Something unusual | `ipResolver: (req) => ...` |
+| Directly on the internet | leave it unset |
+
+`'cloudflare'` reads `CF-Connecting-IP` first, then the first `X-Forwarded-For` entry, then the socket address.
+
+The shield also watches for this mistake: if requests arrive from a private address with a forwarding header and `trustProxy` is unset, it logs one warning telling you what to set.

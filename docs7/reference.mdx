@@ -1,0 +1,50 @@
+---
+title: Reference
+description: Rate-limit algorithms, response headers, errors, the public API and custom storage.
+---
+
+## Algorithms
+
+All five share the same `limit` and `ttl` settings, so changing one is a one-line edit.
+
+| Algorithm | Storage per client | Behaviour | Use when |
+| --- | --- | --- | --- |
+| `token-bucket` (default) | 2 numbers | Allows a burst up to `limit`, then refills steadily | Most APIs |
+| `sliding-window` | 2 counters | No double-burst at window edges | Fairness matters, storage is precious |
+| `sliding-window-log` | a sorted set | Exact | Strict rules at modest scale |
+| `fixed-window` | 1 counter | Up to 2x at a window boundary | Cheapest, huge scale |
+| `leaky-bucket` | 2 numbers | Very smooth output | Traffic shaping |
+
+## Response headers
+
+Default is the IETF draft-7 style:
+
+```text
+RateLimit-Limit: 60
+RateLimit-Remaining: 41
+RateLimit-Reset: 23
+RateLimit-Policy: 60;w=23
+```
+
+Rejected requests also get `Retry-After: <seconds>`. Use `standardHeaders: 'draft-6'` for `X-RateLimit-*`.
+
+## Errors
+
+Rejections are normal NestJS exceptions (`ShieldRateLimitException` 429, `ShieldBlockedException` 403, `ShieldPayloadException` 413), so your exception filters see them. The body includes `statusCode`, `code`, `message`, `layer` and `retryAfter`. Customise text and codes with `response`.
+
+## Public API
+
+| Export | Use |
+| --- | --- |
+| `ShieldModule.forEnv / forRoot / forRootAsync` | Register the module |
+| `Shield.applyTo(app, config)` | Middleware style registration |
+| `ShieldService` | Ban, unban, list bans, record violations, resolve IPs |
+| `ShieldEngine` | Low-level pipeline (`SHIELD_ENGINE` token) |
+| `@RateLimit @SkipShield @Blacklist @Whitelist @SlowDown @MaxPayload @BurstLimit @UserAgentPolicy` | Per-route overrides |
+| `MemoryStorage`, `RedisStorage`, `ShieldStorage` | Storage implementations and the interface for your own |
+| `ShieldAdmin.isAdminRequest(req)` | Detect dashboard requests in custom guards |
+| `KEY_BAN`, `KEY_BAN_COUNT`, `KEY_VIOLATIONS`, `DEFAULT_SKIP_PATHS`, `DEFAULT_PROBE_PATHS` | Constants |
+
+## Bring your own storage
+
+Implement `ShieldStorage` (about 15 small methods) and pass it as `storage: yourAdapter`. Add `scan(prefix, limit)` if you want the dashboard to list bans.

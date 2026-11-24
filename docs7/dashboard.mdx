@@ -1,0 +1,31 @@
+---
+title: Admin dashboard
+description: A live dashboard inside the package with traffic charts, bans, editable limits and under attack mode.
+---
+
+A live dashboard ships inside the package: traffic charts, blocked requests by layer, top paths and clients, response status mix, latency, active bans, and a live request feed. You can change limits, edit IP rules, ban or unban addresses and switch on under attack mode without redeploying.
+
+Turn it on with environment variables:
+
+```env
+SHIELD_DASH=true
+SHIELD_ADMIN_USER=admin
+SHIELD_ADMIN_PASSWORD=use-a-long-random-password
+```
+
+Open `/shield/admin` (or `/api/shield/admin` if you use `app.setGlobalPrefix('api')`). It is a 404 unless `SHIELD_DASH=true`.
+
+## Sections
+
+- **Overview**: requests, block rate, requests per minute, p95 latency, a 30-minute traffic chart, blocked requests by layer, status mix, top paths and top clients (with one-click ban).
+- **Controls**: shield on/off, under attack mode (divides the rate limit by `admin.attackModeFactor`, blocks empty and bot-like user agents, tightens auto-ban), rate limit, auto-ban, whitelist and blacklist, manual bans.
+- **Live traffic**: every request with the decision, layer, status and latency, with filters.
+
+## Good to know
+
+- Changes are saved in the shield storage and override your code config. With Redis they are shared by every instance within about 2 seconds and survive restarts. With memory storage they reset on restart. "Reset all overrides" returns to your code config.
+- The traffic feed and charts are kept in memory per instance (last 500 requests, `admin.maxEvents`).
+- Listing bans needs a storage that can scan keys (memory and Redis can).
+- Logins use a signed, `HttpOnly`, `SameSite=Strict` cookie (8 hours), failed logins are throttled per IP, and changes require a CSRF header. The dashboard skips the shield itself, so you cannot lock yourself out. Serve it over HTTPS.
+- With a global prefix it works both ways: `setGlobalPrefix('api')` serves it at `/api/shield/admin`. To serve it without the prefix use `setGlobalPrefix('api', { exclude: ['shield/admin', 'shield/admin/{*path}'] })` (NestJS 11 and 12 syntax; on NestJS 10 and below use `'shield/admin(.*)'`).
+- If you use a reverse proxy that only routes certain paths to your API, make sure `/shield/admin` (or `/api/...`) reaches it.

@@ -1,0 +1,137 @@
+---
+title: Recipes
+description: Redis, per-route limits, scanner blocking, IP rules from a database, banning from code, shared bans, audit events, auth guards and per-API-key limits.
+---
+
+## Use Redis (more than one server)
+
+Memory counters are per process and reset on restart. With several instances, use Redis so everyone shares limits and bans.
+
+```ts
+ShieldModule.forRoot({ storage: { type: 'redis', url: process.env.REDIS_URL } });
+// or just set REDIS_URL and use ShieldModule.forEnv()
+```
+
+The library creates and closes the connection for you (needs `ioredis` installed). Already have a client? Pass `client: yourClient` instead of `url`. If Redis goes down, requests keep working on in-memory counters and a warning is logged at most every 30 seconds.
+
+## Change limits on one route
+
+```ts
+import { RateLimit, SkipShield, MaxPayload, UserAgentPolicy } from 'nestjs-shield';
+
+@Controller('auth')
+export class AuthController {
+  @Post('login')
+  @RateLimit({ limit: 5, ttl: 60_000 })            // stricter than the global limit
+  login() {}
+
+  @Post('upload')
+  @MaxPayload({ maxBodyBytes: 10_000_000 })
+  upload() {}
+
+  @Get('status')
+  @SkipShield()                                    // no checks at all
+  status() {}
+
+  @Get('feed')
+  @SkipShield('rate-limit', 'slow-down')           // skip only some layers
+  feed() {}
+}
+```
+
+Other decorators: `@Blacklist`, `@Whitelist`, `@SlowDown`, `@BurstLimit`, `@UserAgentPolicy`. They merge over the global config; anything you leave out falls back to it. They work on a method or a whole controller.
+
+## Catch vulnerability scanners
+
+Scanners request paths like `/.env` and `/wp-login.php` that your app has no route for, so no guard ever sees them. Turn on `probes` (it is on with `forEnv()`) and those hits count as violations; enough of them and the IP is banned. It needs `autoBan` and the Express adapter.
+
+```ts
+ShieldModule.forRoot({
+  autoBan: { threshold: 5, window: 60_000, banDuration: 600_000 },
+  probes: true,                                  // default list
+  // probes: { paths: ['/.env', /^\/wp-/, '/admin.php'] }   // or your own
+});
+```
+
+## Keep IP rules in your database
+
+```ts
+ShieldModule.forRootAsync({
+  imports: [DatabaseModule],
+  inject: [IpRulesRepository],
+  useFactory: (rules: IpRulesRepository) => ({
+    rules: {
+      refreshMs: 30_000,
+      load: async () => ({
+        whitelist: { ips: await rules.listIps('whitelist') },
+        blacklist: { ips: await rules.listIps('blacklist') },
+      }),
+    },
+  }),
+});
+```
+
+Loaded rules are added to any static `whitelist` and `blacklist`. If a reload fails the last good rules stay in place.
+
+## Ban or unban from your own code
+
+```ts
+import { ShieldService } from 'nestjs-shield';
+
+@Injectable()
+export class SecurityService {
+  constructor(private readonly shield: ShieldService) {}
+
+  block(ip: string) { return this.shield.ban(ip, 24 * 60 * 60 * 1000); }
+  release(ip: string) { return this.shield.unban(ip); }
+  isBlocked(ip: string) { return this.shield.isBanned(ip); }
+  list() { return this.shield.listBans(); }          // { supported, bans: [{ ip, expiresAt }] }
+  failedLogin(ip: string) { return this.shield.recordViolation(ip); }   // counts toward auto-ban
+}
+```
+
+## Share bans between several apps
+
+Keep bans in one Redis that all your services use, while each service keeps its own counters.
+
+```ts
+ShieldModule.forRoot({
+  storage: { type: 'redis', url: process.env.REDIS_URL },
+  banStorage: { type: 'redis', url: process.env.SHARED_REDIS_URL, keyPrefix: 'shared' },
+});
+```
+
+## Audit log and metrics
+
+```ts
+ShieldModule.forRoot({
+  onEvent: (event) => {
+    if (event.type === 'reject') metrics.increment('shield.reject', { layer: event.layer });
+    if (event.type === 'ban') audit.log(`banned ${event.ip} for ${event.durationMs}ms (${event.source})`);
+    if (event.type === 'storage-fallback') alerts.warn(`Shield storage fallback during ${event.operation}`);
+    if (event.type === 'storage-recovered') alerts.info('Shield storage recovered');
+  },
+});
+```
+
+Events: `reject` (`ip`, `layer`, `reason`, `status`, `method`, `path`), `ban` (`ip`, `durationMs`, `source`: `auto`, `manual` or `probe`), `unban`, `storage-fallback` (`operation`, `message`) and `storage-recovered`. Storage health events are emitted on state transitions, not per failed operation. The hook can throw without affecting requests.
+
+## Use it with a global auth guard
+
+The dashboard has its own login, so a global JWT or session guard must let it through. The dashboard controller is already marked public using the common metadata keys (`isPublic`, `IS_PUBLIC_KEY`, `IS_PUBLIC`, `is_public`, `public`, `skipAuth`). If your guard uses a different mechanism, check the request:
+
+```ts
+import { ShieldAdmin } from 'nestjs-shield';
+
+canActivate(context) {
+  const req = context.switchToHttp().getRequest();
+  if (ShieldAdmin.isAdminRequest(req)) return true;
+  // ...your normal checks
+}
+```
+
+## Per-API-key limits
+
+```ts
+rateLimit: { limit: 1000, ttl: 60_000, keyBy: { header: 'x-api-key' } }   // falls back to the IP when the header is missing
+```

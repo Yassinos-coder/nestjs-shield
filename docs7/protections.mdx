@@ -1,0 +1,25 @@
+---
+title: What it protects against
+description: The eight layers every request passes through, plus scanner probes, health-check skipping and Redis failure handling.
+---
+
+Every request passes these checks in this order. The first one that rejects ends the request.
+
+| # | Layer | What it does | Rejects with |
+| --- | --- | --- | --- |
+| 1 | Whitelist | Trusted addresses skip everything else | (allowed) |
+| 2 | Blacklist | Blocks listed IPs and CIDR ranges | 403 |
+| 3 | Auto-ban | Temporarily bans clients that keep getting rejected; bans double on repeat offences | 403 + `Retry-After` |
+| 4 | User-Agent | Blocks, allows or requires user agents | 403 |
+| 5 | Payload | Caps body and header size | 413 body / 431 headers |
+| 6 | Burst | Caps concurrent in-flight requests per IP (slowloris cover) | 429 |
+| 7 | Rate limit | Five algorithms, standard `RateLimit-*` headers | 429 + `Retry-After` |
+| 8 | Slow-down | Adds a growing delay as a client nears the limit | (delayed) |
+
+## Also built in
+
+- **Scanner probes.** Hits on `/.env`, `/wp-login.php`, `/phpmyadmin` and similar count as violations even though no route exists for them, so scanners get auto-banned.
+- **Health checks are left alone.** `/health`, `/healthz`, `/livez`, `/readyz` and `/api/health` skip the shield by default.
+- **Redis can fail without taking you down.** If Redis is unreachable the shield keeps counting in memory and logs a warning, instead of failing requests.
+- **Storage health events.** `onEvent` reports when Redis fallback starts and when the primary storage recovers.
+- **Admin dashboard** with live traffic, charts, bans and editable limits. See [Admin dashboard](/dashboard).

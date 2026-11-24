@@ -1,0 +1,54 @@
+---
+title: Troubleshooting
+description: Fixes for shared rate limits behind a proxy, dashboard 404s, scanner hits not counted, Redis warnings and request body limits.
+---
+
+**Everyone gets rate limited together, or my own IP shows as the proxy's.**
+You are behind a proxy and `trustProxy` is not set. See [Behind a proxy](/behind-a-proxy).
+
+**The dashboard returns 404.**
+`SHIELD_DASH` is not exactly `true`, or your proxy does not route the path to the API. With `setGlobalPrefix('api')` the path is `/api/shield/admin`.
+
+**The dashboard shows a configuration error.**
+`SHIELD_ADMIN_USER` and `SHIELD_ADMIN_PASSWORD` are both required.
+
+**The server crashes at startup with a path-to-regexp error after I excluded the dashboard from the prefix.**
+NestJS 11 and 12 need `'shield/admin/{*path}'`, not `'shield/admin(.*)'`.
+
+**My global auth guard blocks the dashboard.**
+See [Use it with a global auth guard](/recipes).
+
+**Scanner hits are not counted.**
+`probes` needs `autoBan` and the Express adapter. Hits are only counted for paths with no matching route.
+
+**A ban I made does not show up in the Bans list.**
+Update to 1.3.1 or later. Older versions could not list bans when your ioredis client was created with its own `keyPrefix` option. A custom storage also needs a `scan(prefix, limit)` method for the list to work.
+
+**Limits reset when I redeploy.**
+You are on memory storage. Use Redis.
+
+**Redis went down and I saw a warning.**
+Expected: the shield switched to in-memory counters for that period and recovers on its own. Set `failOpen: false` on the Redis storage if you would rather fail requests.
+
+**Fastify.**
+The core guard works on any adapter, but `probes` and the dashboard cookie handling have only been verified on Express.
+
+## Request body size limits
+
+`payload.maxBodyBytes` checks `Content-Length`, raw body bytes when available, and the body available to the shield guard. Since Nest's body parser runs before guards, the guard check does not prevent the parser from buffering a chunked body first. To enforce a byte limit while parsing (including chunked requests), disable Nest's default parser and configure the Express parsers with the same limit:
+
+```ts
+import express from 'express';
+import { NestFactory } from '@nestjs/core';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+const maxBodyBytes = 1_000_000;
+const app = await NestFactory.create(AppModule, { bodyParser: false });
+const captureRawBody = (request: IncomingMessage, _response: ServerResponse, body: Buffer) => {
+  Object.assign(request, { rawBody: body });
+};
+app.use(express.json({ limit: maxBodyBytes, verify: captureRawBody }));
+app.use(express.urlencoded({ extended: true, limit: maxBodyBytes, verify: captureRawBody }));
+```
+
+Mount the parsers before the app starts listening. The parsers reject oversized bodies before they reach the guard, and `verify` preserves exact body bytes for the shield's route-level check.
