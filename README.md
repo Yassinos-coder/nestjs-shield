@@ -2,7 +2,7 @@
 
 **Protect your NestJS API in one module.** Rate limiting, automatic bans, IP lists, bot and scanner blocking, and a built-in admin dashboard, with no extra services required.
 
-[Documentation website](https://yassinos-coder.github.io/nestjs-shield/) · [Contributing](https://github.com/Yassinos-coder/nestjs-shield/blob/main/CONTRIBUTING.md) · [npm](https://www.npmjs.com/package/nestjs-shield)
+[Documentation website](https://yassinos-coder.github.io/nestjs-shield/) · [Docs on Docs7](https://yassinos-coder-nestjs-shield.docs7.io) · [Contributing](https://github.com/Yassinos-coder/nestjs-shield/blob/main/CONTRIBUTING.md) · [npm](https://www.npmjs.com/package/nestjs-shield)
 
 ```ts
 // app.module.ts
