@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Payload checks now inspect raw or parsed body bytes, and oversized headers return 431.
 - Burst-slot release failures no longer replace the original request decision.
 - Global and sticky regular expressions now match consistently across requests.
+- `@SkipShield('auto-ban')` now also stops that route's own rejections (a 429, a blocked user agent, a blacklisted address) from counting toward banning the address. Before, it only skipped the ban check, so a route that opted out of banning could still push an address toward a ban on other routes, for example a webhook endpoint hit in bursts.
 
 ## [1.3.2] - 2026-10-27
 

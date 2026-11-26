@@ -260,6 +260,8 @@ export class AuthController {
 
   @Get('feed')
   @SkipShield('rate-limit', 'slow-down')           // skip only some layers
+  // @SkipShield('auto-ban') also keeps this route's own rejections out of the ban count,
+  // so a route that is hit in bursts (a webhook) can never get an address banned elsewhere.
   feed() {}
 }
 ```

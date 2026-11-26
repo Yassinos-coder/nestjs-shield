@@ -85,6 +85,13 @@ export class ShieldEngine {
     EventUtil.emit(this.config.onEvent, { type: 'ban', at: Date.now(), ip, durationMs, source: 'auto' });
   }
 
+  // A route that opts out of auto-ban (`@SkipShield('auto-ban')`) neither checks for a ban nor feeds one: what it rejects is
+  // its own business and never counts toward banning the address on other routes.
+  private async countViolation(ip: string, config: ShieldConfig, skipSet: ReadonlySet<ShieldLayer>): Promise<void> {
+    if (skipSet.has('auto-ban')) return;
+    await this.recordViolation(ip, config);
+  }
+
   async run(
     req: AnyRequest,
     res: AnyResponse,
@@ -125,7 +132,7 @@ export class ShieldEngine {
     if (!skipSet.has('blacklist')) {
       const bl = BlacklistCheck.run(ip, blacklist);
       if (!bl.allowed) {
-        await this.recordViolation(ip, config);
+        await this.countViolation(ip, config, skipSet);
         this.notifyReject(req, res, ip, bl.layer ?? 'blacklist', bl.reason ?? 'blocked', bl.status ?? 403);
         return {
           allowed: false,
@@ -165,7 +172,7 @@ export class ShieldEngine {
     if (!skipSet.has('user-agent')) {
       const uaOut = UserAgentCheck.run(ua, userAgent);
       if (!uaOut.allowed) {
-        await this.recordViolation(ip, config);
+        await this.countViolation(ip, config, skipSet);
         this.notifyReject(req, res, ip, 'user-agent', uaOut.reason ?? 'blocked', 403);
         return {
           allowed: false,
@@ -237,7 +244,7 @@ export class ShieldEngine {
           if (config.response?.rateLimit429?.includeRetryAfter !== false && rl.retryAfterMs) {
             HeadersUtil.writeRetryAfter(res, rl.retryAfterMs);
           }
-          await this.recordViolation(ip, config);
+          await this.countViolation(ip, config, skipSet);
           if (release) await this.releaseBurst(release);
           this.notifyReject(req, res, ip, 'rate-limit', rl.reason ?? 'rate limited', 429, rl.retryAfterMs);
           return {
