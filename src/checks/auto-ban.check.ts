@@ -1,4 +1,4 @@
-import { KEY_BAN, KEY_BAN_COUNT, KEY_VIOLATIONS } from '../shield.constants';
+import { DEFAULT_MAX_BAN_DURATION_MS, KEY_BAN, KEY_BAN_COUNT, KEY_VIOLATIONS } from '../shield.constants';
 import type { ShieldStorage } from '../storage/shield-storage.interface';
 import type { AutoBanConfig, CheckOutcome } from '../shield.types';
 
@@ -37,15 +37,19 @@ export class AutoBanCheck {
     if (!config) return null;
     const violationsKey = `${KEY_VIOLATIONS}:${ip}`;
     const { count } = await storage.increment(violationsKey, config.window);
-    if (count < config.threshold) return null;
+    // The counter is atomic, so only one of many simultaneous violations sees the threshold itself. The others must not
+    // ban again: each extra ban doubled the next one.
+    if (count !== config.threshold) return null;
+    // Requests already past the ban check can fill a fresh counter while the ban is being written.
+    if (await storage.get(`${KEY_BAN}:${ip}`)) return null;
 
     const banCountKey = `${KEY_BAN_COUNT}:${ip}`;
     const banCountResult = await storage.increment(banCountKey, config.banDuration * 16);
     const exponent = Math.min(Math.max(0, banCountResult.count - 1), 30);
     const escalation = config.escalate === false ? 1 : Math.pow(2, exponent);
     const computed = config.banDuration * escalation;
-    const duration =
-      config.maxBanDuration !== undefined ? Math.min(computed, config.maxBanDuration) : computed;
+    const ceiling = config.maxBanDuration ?? Math.max(config.banDuration, DEFAULT_MAX_BAN_DURATION_MS);
+    const duration = Math.min(computed, ceiling);
     const expiresAt = Date.now() + duration;
     await storage.set(`${KEY_BAN}:${ip}`, String(expiresAt), duration);
     await storage.delete(violationsKey);

@@ -15,6 +15,7 @@ export const KEY_PREFIX = 'shield';
 export const KEY_RATE_LIMIT = `${KEY_PREFIX}:rl`;
 export const KEY_VIOLATIONS = `${KEY_PREFIX}:violations`;
 export const KEY_BAN = `${KEY_PREFIX}:ban`;
+export const DEFAULT_MAX_BAN_DURATION_MS = 24 * 60 * 60 * 1000;
 export const KEY_BAN_COUNT = `${KEY_PREFIX}:ban-count`;
 export const KEY_BURST = `${KEY_PREFIX}:burst`;
 export const KEY_SLOW_DOWN = `${KEY_PREFIX}:sd`;

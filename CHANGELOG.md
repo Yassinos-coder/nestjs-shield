@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.4] - 2026-12-20
+
+### Fixed
+
+- A burst of simultaneous violations now bans an address once. Each extra request past the threshold used to raise the ban level, so one burst could ban an address for thousands of years.
+- Escalating bans now stop at 24 hours (or `banDuration`, if longer) when `maxBanDuration` is not set.
+
 ## [1.3.3] - 2026-11-26
 
 ### Added

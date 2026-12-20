@@ -195,7 +195,7 @@ ShieldModule.forRoot({
     window: 60_000,                   // ...within this many ms
     banDuration: 300_000,             // first ban, ms
     escalate: true,                   // double on every repeat
-    maxBanDuration: 86_400_000,       // cap for escalated bans
+    maxBanDuration: 86_400_000,       // cap for escalated bans, 24 hours when unset
   },
   whitelist: { ips: [], cidrs: [] },  // skip every check
   blacklist: { ips: [], cidrs: [], statusCode: 403 },
