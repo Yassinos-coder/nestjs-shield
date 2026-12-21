@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- GitHub Actions workflows. Checks, deploys and publishing are now run by hand.
+
 ## [1.3.4] - 2026-12-20
 
 ### Fixed

@@ -11,9 +11,8 @@ Usage and options are in [README.md](README.md), contribution rules in [CONTRIBU
 
 ## Releases (important)
 
-- `.github/workflows/publish.yml` publishes to npm when `package.json`'s version changes on `main`. A push that bumps the version **publishes immediately**, so bump the version only for a real release and only when the user asks. Publishing uses `--provenance`.
-- The workflow still authenticates with the `NPM_TOKEN` secret. To remove that long-lived token, configure a trusted publisher for the package on npmjs.com (repository `Yassinos-coder/nestjs-shield`, workflow `publish.yml`), then delete the `NODE_AUTH_TOKEN` env and the secret. Do this only when the user asks.
-- Workflow actions are pinned to commit SHAs; keep them pinned when updating.
+- No GitHub Actions (removed 2026-12-21; do not add it back). A push publishes nothing. Release by hand, only when the user asks: `npm test`, then `npm publish --access public`.
+- The documentation site in `docs/` is no longer built by a workflow.
 
 ## Invariants
 

@@ -508,23 +508,7 @@ Bug reports, documentation fixes, and focused pull requests are welcome. Read th
 
 ## Publishing (for maintainers)
 
-This repo publishes to two registries from one workflow (`.github/workflows/publish.yml`). A package version change merged to `main` automatically tests and publishes to npm; published GitHub releases and `v*.*.*` tags publish to both registries. Manual dispatch can target either registry.
-
-| Registry | Name | Auth |
-| --- | --- | --- |
-| npm (public) | `nestjs-shield` | `NPM_TOKEN` repository secret (an automation token, so 2FA does not block CI) |
-| GitHub Packages | `@yassinos-coder/nestjs-shield` | automatic `GITHUB_TOKEN` |
-
-Add `NPM_TOKEN` under the repository's **Settings → Secrets and variables → Actions** before merging a version change. The workflow skips npm versions that are already published.
-
-To use the GitHub Packages build, map the scope in a project `.npmrc`:
-
-```ini
-@yassinos-coder:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
-```
-
-Manual publish from a machine: `npm login`, then `npm publish --access public`.
+Publishing is done by hand. Run `npm test`, then `npm login` and `npm publish --access public`.
 
 ## License
 
