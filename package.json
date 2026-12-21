@@ -35,7 +35,7 @@
     "slow-down",
     "redis"
   ],
-  "author": "yassinoscoder",
+  "author": { "name": "Yassine Castro", "url": "https://yassinecastro.com" },
   "license": "MIT",
   "homepage": "https://yassinos-coder.github.io/nestjs-shield/",
   "repository": {

@@ -510,6 +510,10 @@ Bug reports, documentation fixes, and focused pull requests are welcome. Read th
 
 Publishing is done by hand. Run `npm test`, then `npm login` and `npm publish --access public`.
 
+## Author
+
+Built by [Yassine Castro](https://yassinecastro.com), Full Stack Engineer. Read the [case study](https://yassinecastro.com/projects/nestjs-shield/).
+
 ## License
 
 MIT
