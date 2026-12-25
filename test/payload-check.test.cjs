@@ -3,9 +3,10 @@ const test = require('node:test');
 const { ShieldEngine } = require('../dist/shield.engine');
 const { PayloadCheck } = require('../dist/checks/payload.check');
 
-test('rejects a parsed body that exceeds the byte limit', () => {
-  const body = { message: 'ééé' };
-  const result = PayloadCheck.run({ headers: {}, body }, { maxBodyBytes: 10 });
+test('checks declared size without serializing parsed objects', () => {
+  const body = { toJSON() { throw new Error('must not serialize'); } };
+  assert.equal(PayloadCheck.run({ headers: {}, body }, { maxBodyBytes: 10 }).allowed, true);
+  const result = PayloadCheck.run({ headers: { 'content-length': '20' }, body }, { maxBodyBytes: 10 });
 
   assert.equal(result.allowed, false);
   assert.equal(result.status, 413);

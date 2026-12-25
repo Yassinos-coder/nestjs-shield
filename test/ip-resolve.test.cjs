@@ -16,6 +16,6 @@ test('fewer entries than trusted proxies: takes the earliest', () => {
   assert.equal(IpUtil.resolve(request('203.0.113.9'), 3), '203.0.113.9');
 });
 
-test('trustProxy true still takes the first entry', () => {
-  assert.equal(IpUtil.resolve(request('203.0.113.9, 10.0.0.1'), true), '203.0.113.9');
+test('trustProxy true is ignored', () => {
+  assert.equal(IpUtil.resolve(request('203.0.113.9, 10.0.0.1'), true), '10.0.0.2');
 });

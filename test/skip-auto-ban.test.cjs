@@ -25,7 +25,7 @@ const makeStorage = () => {
 };
 
 const engine = (storage) =>
-  new ShieldEngine({ rateLimit: { limit: 1, ttl: 60_000 }, autoBan: { threshold: 100, window: 60_000, banDuration: 60_000 } }, storage);
+  new ShieldEngine({ rateLimit: { limit: 1, ttl: 60_000 }, autoBan: { on: ['rate-limit'], threshold: 100, window: 60_000, banDuration: 60_000 } }, storage);
 const request = { headers: {}, ip: '203.0.113.9' };
 const response = { setHeader() {} };
 

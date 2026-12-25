@@ -14,6 +14,7 @@ test('emits one event on fallback and another when primary storage recovers', as
   };
   const storage = new ResilientStorage(primary, {
     failOpen: true,
+    circuitBreakMs: 0,
     onEvent(event) {
       events.push(event);
     },
