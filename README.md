@@ -10,7 +10,11 @@
 export class AppModule {}
 ```
 
-That is a working setup: every route is rate limited, repeat abusers are banned for a while, and scanners hitting `/.env` or `/wp-login.php` are caught. Everything is tuned from environment variables.
+With `forEnv()`, the guard limits matched Nest HTTP routes to 300 requests per minute per IP by default. Health checks and explicitly skipped routes are exempt. Unmatched paths bypass the guard. On Express, scanner misses can still count toward a ban.
+
+**Upgrading from 1.x** — Replace `trustProxy: true` with a verified hop count and restrict ingress peers. The old boolean no longer enables forwarding. Set `SHIELD_LIMIT=60` to keep the previous budget. To restore the previous ban signals, set `autoBan.on` to `['user-agent', 'probe', 'blacklist', 'rate-limit']` alongside your threshold and durations.
+
+IPv6 limits and bans now cover the /64. IP lists and logs retain full addresses. A manual IPv6 ban affects the whole network. Coordinate all shared Redis writers using the [v2 contract](https://github.com/Yassinos-coder/nestjs-shield/blob/main/conformance/CONTRACT.md) before rollout. Migrate active IPv6 bans and drain old burst leases. Existing dashboard sessions require a new login.
 
 **Want it already wired into a full API?** Deploy the ready-made NestJS starter (API + Redis, with nestjs-shield, input sanitization and an `AGENTS.md` for AI coding agents) in one click:
 
@@ -47,9 +51,9 @@ export class AppModule {}
 
 ```env
 # .env: all optional, these are the defaults
-SHIELD_LIMIT=60                 # requests allowed per window, per client
+SHIELD_LIMIT=300                # requests allowed per window, per client
 SHIELD_TTL=60000                # window length in milliseconds
-SHIELD_TRUST_PROXY=cloudflare   # see "Behind a proxy" below
+SHIELD_TRUST_PROXY=false   # see "Behind a proxy" below
 REDIS_URL=redis://localhost:6379   # leave empty to keep counters in memory
 ```
 
@@ -59,8 +63,8 @@ The full list of variables is in [Configuration](#configuration).
 
 ```ts
 ShieldModule.forRoot({
-  trustProxy: 'cloudflare',
-  rateLimit: { limit: 60, ttl: 60_000 },
+  trustProxy: false,
+  rateLimit: { limit: 300, ttl: 60_000 },
   autoBan: { threshold: 10, window: 60_000, banDuration: 5 * 60_000 },
   probes: true,
 });
@@ -73,9 +77,9 @@ ShieldModule.forRootAsync({
   imports: [ConfigModule],
   inject: [ConfigService],
   useFactory: (config: ConfigService) => ({
-    trustProxy: 'cloudflare',
+    trustProxy: false,
     storage: { type: 'redis', url: config.getOrThrow('REDIS_URL') },
-    rateLimit: { limit: config.get('RATE_LIMIT', 60), ttl: 60_000 },
+    rateLimit: { limit: config.get('RATE_LIMIT', 300), ttl: 60_000 },
   }),
 });
 ```
@@ -86,50 +90,56 @@ ShieldModule.forRootAsync({
 import { Shield } from 'nestjs-shield';
 
 const app = await NestFactory.create(AppModule);
-Shield.applyTo(app, { rateLimit: { limit: 60, ttl: 60_000 } });
+Shield.applyTo(app, { rateLimit: { limit: 300, ttl: 60_000 } });
 ```
 
-You can combine this with `ShieldModule`; the module's configuration is then reused.
+Use middleware alone to limit all requests, including unmatched paths. Combining it with the module can count matched routes twice.
 
 ---
 
 ## Behind a proxy: do this first
 
-If your app runs behind Cloudflare, Railway, Render, nginx or any load balancer, the shield must be told how to find the **real visitor IP**. Without this every visitor looks like the proxy, and they all share one rate limit and one ban.
+Use the socket address for a directly exposed server. Behind a proxy, restrict access to the ingress and configure the address source it controls. Forwarding headers are client input unless the ingress overwrites them or appends a verified hop.
 
-| Your setup | Set |
+| Ingress | Setting |
 | --- | --- |
-| Cloudflare, Railway, Render | `trustProxy: 'cloudflare'` |
-| One reverse proxy (nginx, Caddy, a load balancer) | `trustProxy: 1` |
-| Two proxies in a row | `trustProxy: 2` |
-| A platform with its own header (Fly.io, ...) | `ipHeader: 'fly-client-ip'` |
-| Something unusual | `ipResolver: (req) => ...` |
-| Directly on the internet | leave it unset |
+| [Railway](https://docs.railway.com/networking/public-networking/specs-and-limits) | `ipHeader: 'x-real-ip'` |
+| [Render](https://render.com/articles/how-render-handles-ddos-attacks) | Use a numeric `trustProxy` after verifying the number of hops in `X-Forwarded-For` on every ingress path |
+| Cloudflare directly in front of your origin | `trustProxy: 'cloudflare'` with the current Cloudflare ingress CIDRs |
+| One reverse proxy that appends the peer IP | `trustProxy: 1` |
+| Direct connection | Leave forwarding options unset |
 
-`'cloudflare'` reads `CF-Connecting-IP` first, then the first `X-Forwarded-For` entry, then the socket address.
+```ts
+ShieldModule.forEnv({
+  trustProxy: 1,
+  trustedProxies: ['192.0.2.10/32'], // replace with your actual ingress addresses
+});
+```
 
-The shield also watches for this mistake: if requests arrive from a private address with a forwarding header and `trustProxy` is unset, it logs one warning telling you what to set.
+`trustedProxies` checks the socket peer before reading any forwarding header. An empty list trusts nobody. Without this list, restrict the origin at the network level before enabling any header. Numeric mode walks from the right and stops at the first untrusted address or the configured hop count. Cloudflare mode falls back to the socket when its header is missing or invalid. A custom `ipResolver` handles all trust checks itself.
+
+Before rollout, compare `shield.resolveIp(req)` with the known client address in staging. Check each path to the origin. A supplied `CF-Connecting-IP` must have no effect on Railway or Render. There is no assumed Render hop count.
 
 ---
 
 ## What it protects against
 
-Every request passes these checks in this order. The first one that rejects ends the request.
+Each protected request passes these checks in this order. The first one that rejects ends the request.
 
 | # | Layer | What it does | Rejects with |
 | --- | --- | --- | --- |
 | 1 | **Whitelist** | Trusted addresses skip everything else | (allowed) |
 | 2 | **Blacklist** | Blocks listed IPs and CIDR ranges | 403 |
-| 3 | **Auto-ban** | Temporarily bans clients that keep getting rejected; bans double on repeat offences | 403 + `Retry-After` |
+| 3 | **Auto-ban** | Bans repeated violations of selected rules, doubling the duration on repeat offences | 403 + `Retry-After` |
 | 4 | **User-Agent** | Blocks, allows or requires user agents | 403 |
-| 5 | **Payload** | Caps body and header size | 413 body / 431 headers |
+| 5 | **Payload** | Checks declared or available byte sizes and headers | 413 body / 431 headers |
 | 6 | **Burst** | Caps concurrent in-flight requests per IP (slowloris cover) | 429 |
 | 7 | **Rate limit** | Five algorithms, standard `RateLimit-*` headers | 429 + `Retry-After` |
 | 8 | **Slow-down** | Adds a growing delay as a client nears the limit | (delayed) |
 
 Also built in:
 
-- **Scanner probes.** Hits on `/.env`, `/wp-login.php`, `/phpmyadmin` and similar count as violations even though no route exists for them, so scanners get auto-banned.
+- **Scanner probes.** Hits on `/.env`, `/wp-login.php`, `/phpmyadmin` and similar paths count only after an unmatched request finishes with HTTP 404. Generic file extensions are excluded from the defaults.
 - **Health checks are left alone.** `/health`, `/healthz`, `/livez`, `/readyz` and `/api/health` skip the shield by default.
 - **Redis can fail without taking you down.** If Redis is unreachable the shield keeps counting in memory and logs a warning, instead of failing requests.
 - **Storage health events.** `onEvent` reports when Redis fallback starts and when the primary storage recovers.
@@ -144,12 +154,14 @@ Also built in:
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `SHIELD_ENABLED` | `true` | Set `false` to switch the shield off |
-| `SHIELD_LIMIT` | `60` | Requests allowed per window, per client |
+| `SHIELD_LIMIT` | `300` | Requests allowed per window, per client |
 | `SHIELD_TTL` | `60000` | Window length in **milliseconds** |
 | `SHIELD_ALGORITHM` | `token-bucket` | `token-bucket`, `sliding-window`, `sliding-window-log`, `fixed-window`, `leaky-bucket` |
-| `SHIELD_TRUST_PROXY` | off | `cloudflare`, `true`, or a number of proxy hops |
-| `SHIELD_AUTOBAN_THRESHOLD` | `10` | Rejections inside the window that trigger a ban |
-| `SHIELD_AUTOBAN_WINDOW` | `60000` | Window for counting rejections, in ms |
+| `SHIELD_TRUST_PROXY` | off | A positive hop count or `cloudflare` |
+| `SHIELD_TRUSTED_PROXIES` | unset | Comma-separated trusted proxy CIDRs |
+| `SHIELD_IP_HEADER` | unset | Ingress-controlled header such as `x-real-ip` |
+| `SHIELD_AUTOBAN_THRESHOLD` | `10` | Selected violations inside the window that trigger a ban |
+| `SHIELD_AUTOBAN_WINDOW` | `60000` | Window for counting violations, in ms |
 | `SHIELD_AUTOBAN_DURATION` | `300000` | First ban length in ms (doubles on repeat offences) |
 | `SHIELD_BURST_MAX` | off | Max concurrent requests per IP |
 | `SHIELD_MAX_BODY_BYTES` | off | Max request body size |
@@ -158,7 +170,7 @@ Also built in:
 | `SHIELD_REDIS_URL` or `REDIS_URL` | memory | Use Redis for counters and bans |
 | `SHIELD_DASH` | off | `true` turns on the [admin dashboard](#admin-dashboard) |
 | `SHIELD_ADMIN_USER`, `SHIELD_ADMIN_PASSWORD` | none | Dashboard login (required when the dashboard is on) |
-| `SHIELD_ADMIN_SECRET` | derived | Optional key that signs the dashboard session cookie |
+| `SHIELD_ADMIN_SECRET` | random at startup | Set the same strong signing secret on all instances |
 
 Anything you pass to `forEnv({ ... })` overrides the environment, for example `ShieldModule.forEnv({ userAgent: { requirePresent: true } })`.
 
@@ -167,11 +179,13 @@ Anything you pass to `forEnv({ ... })` overrides the environment, for example `S
 ```ts
 ShieldModule.forRoot({
   enabled: true,                      // master switch
+  observeOnly: false,                 // true or a list such as ['rate-limit']
 
   // ---- who is the client? -------------------------------------------------
-  trustProxy: 'cloudflare',           // false | true | number | 'cloudflare'
-  ipHeader: 'fly-client-ip',          // read the IP from this header instead
-  ipResolver: (req) => '...',         // or compute it yourself
+  trustProxy: false,                  // or a hop count or 'cloudflare'
+  // trustedProxies: ['192.0.2.10/32'],
+  // ipHeader: 'x-real-ip',          // read the IP from this header instead
+  // ipResolver: (req) => '...',         // or compute it yourself
 
   // ---- where counters live ------------------------------------------------
   storage: 'memory',                  // default. Or { type: 'memory', maxKeys: 100_000 }
@@ -183,15 +197,16 @@ ShieldModule.forRoot({
   // ---- the layers (all optional) -----------------------------------------
   rateLimit: {
     algorithm: 'token-bucket',        // see "Algorithms"
-    limit: 60,                        // requests per window
+    limit: 300,                        // requests per window
     ttl: 60_000,                      // window, ms
     keyBy: 'ip',                      // 'ip' | { header: 'x-api-key' } | (req) => string
     skip: (req) => false,             // exempt some requests from the limit only
     headers: true,                    // send RateLimit-* headers
-    standardHeaders: 'draft-7',       // or 'draft-6' (X-RateLimit-*)
+    standardHeaders: 'draft-7',       // or 'draft-6' or 'draft-12'
   },
   autoBan: {
-    threshold: 10,                    // rejections that trigger a ban...
+    on: ['user-agent', 'probe'],      // optionally include 'blacklist' and 'rate-limit'
+    threshold: 10,                    // violations that trigger a ban...
     window: 60_000,                   // ...within this many ms
     banDuration: 300_000,             // first ban, ms
     escalate: true,                   // double on every repeat
@@ -206,8 +221,8 @@ ShieldModule.forRoot({
 
   // ---- extras -------------------------------------------------------------
   skipPaths: ['/health', '/metrics*'], // ignored entirely. '*' at the end = prefix. [] disables the defaults
-  probes: true,                       // count scanner hits (true, or { paths: [...] })
-  rules: { load: async () => ({ blacklist: { ips: [...] } }), refreshMs: 30_000 },
+  probes: { exclude: ['/actuator/*'] }, // optional paths list replaces defaults
+  rules: { load: async () => ({ blacklist: { ips: ['192.0.2.1'] } }), refreshMs: 30_000 },
 
   // ---- observability ------------------------------------------------------
   response: {
@@ -238,6 +253,10 @@ ShieldModule.forRoot({ storage: { type: 'redis', url: process.env.REDIS_URL } })
 ```
 
 The library creates and closes the connection for you (needs `ioredis` installed). Already have a client? Pass `client: yourClient` instead of `url`. If Redis goes down, requests keep working on in-memory counters and a warning is logged at most every 30 seconds.
+
+Redis storage options include `commandTimeout` (100 ms), `circuitBreakMs` (2,000 ms) and `instanceCount` (1). After a failure, Shield pauses Redis calls until the next recovery attempt. The deadline applies to supplied clients too. Disable their offline queue and configure their own timeouts because a deadline cannot cancel queued writes.
+
+Local rate budgets are divided by `instanceCount` with a minimum of one. Each process remembers recently seen bans for up to a minute and replays unexpired local bans on recovery. Counters remain local during an outage. A restart loses pending bans. Set `failOpen: false` to return 503 on storage failures or use `@RateLimit({ limit: 5, ttl: 60_000, failPolicy: 'closed' })` on sensitive routes. Use `'open'` to allow local fallback on a route. Dashboard authentication and unbanning require working storage.
 
 ### Change limits on one route
 
@@ -270,7 +289,7 @@ Other decorators: `@Blacklist`, `@Whitelist`, `@SlowDown`, `@BurstLimit`, `@User
 
 ### Catch vulnerability scanners
 
-Scanners request paths like `/.env` and `/wp-login.php` that your app has no route for, so no guard ever sees them. Turn on `probes` (it is on with `forEnv()`) and those hits count as violations; enough of them and the IP is banned. It needs `autoBan` and the Express adapter.
+Scanners request paths like `/.env` and `/wp-login.php` that your app has no route for, so no guard ever sees them. Turn on `probes` (it is on with `forEnv()`) to count only unmatched 404 responses after completion. Set `probes: { exclude: ['/actuator/*'] }` to ignore selected paths. It needs `autoBan` and the Express adapter.
 
 ```ts
 ShieldModule.forRoot({
@@ -319,7 +338,7 @@ export class SecurityService {
 
 ### Share bans between several apps
 
-Keep bans in one Redis that all your services use, while each service keeps its own counters.
+Use `banStorage` to share bans, violation counters and escalation history. Rate counters stay in the main store.
 
 ```ts
 ShieldModule.forRoot({
@@ -360,8 +379,55 @@ canActivate(context) {
 ### Per-API-key limits
 
 ```ts
-rateLimit: { limit: 1000, ttl: 60_000, keyBy: { header: 'x-api-key' } }   // falls back to the IP when the header is missing
+rateLimit: { limit: 1000, ttl: 60_000, keyBy: { header: 'x-api-key' }, ipLimit: 2000 }
 ```
+
+Use a function key for a verified identity. Authentication must finish before Shield runs. This example assumes middleware has populated `req.account` from a validated session. An empty key falls back to the IP budget.
+
+```ts
+ShieldModule.forRoot({
+  rateLimit: {
+    limit: 100, ttl: 60_000,
+    keyBy: req => {
+      const account = req.account as { id: string } | undefined;
+      return account ? `account:${account.id}` : '';
+    },
+    limitFor: req => (req.account as { paid: boolean }).paid ? 500 : undefined,
+  },
+});
+```
+
+Header values are unverified. Shield hashes a single value up to 4,096 characters and applies an IP ceiling first, even for missing, oversized or repeated headers. Set `ipLimit` to adjust that ceiling. It defaults to `limit`. Auto-ban, burst and slow-down always use the IP tracker.
+
+### Monitor a new rule
+
+```ts
+ShieldModule.forEnv({
+  observeOnly: ['user-agent'],
+  userAgent: { block: [/example-crawler/i] },
+  onEvent: event => {
+    if (event.type === 'observe') metrics.increment('shield.observe', { layer: event.layer });
+  },
+});
+```
+
+Use `true` to observe all layers or list layer names, including `probe`. Observed decisions emit `observe` events with `ip`, `layer`, `reason` and `at`. They do not stop the pipeline, delay requests or issue bans. Counters still advance. Other layers remain enforced. By default only blocked user agents and scanner misses feed automatic bans, including in attack mode.
+
+### Count application failures
+
+```ts
+const key = `login:${accountId}`; // stable internal ID
+const rule = { threshold: 5, window: 600_000 };
+if (await shield.isBlocked(key, rule)) return denyLogin();
+if (await verifyPassword()) {
+  await shield.clearFailure(key);
+  return completeLogin();
+}
+const verdict = await shield.recordFailure(key, rule);
+return denyLogin();
+```
+
+`recordFailure` returns `{ count, expiresAt, blocked }`. The threshold failure sets `blocked` for the remainder of the fixed window. Your application chooses the response. These counters do not ban IPs.
 
 ---
 
@@ -388,7 +454,7 @@ Good to know:
 - Changes are saved in the shield storage and override your code config. With Redis they are shared by every instance within about 2 seconds and survive restarts. With memory storage they reset on restart. "Reset all overrides" returns to your code config.
 - The traffic feed and charts are kept in memory per instance (last 500 requests, `admin.maxEvents`).
 - Listing bans needs a storage that can scan keys (memory and Redis can).
-- Logins use a signed, `HttpOnly`, `SameSite=Strict` cookie (8 hours), failed logins are throttled per IP, and changes require a CSRF header. The dashboard skips the shield itself, so you cannot lock yourself out. Serve it over HTTPS.
+- Logins use a signed, `HttpOnly`, `SameSite=Strict` cookie (8 hours), failed logins are throttled per IP, and changes require a CSRF header. Five failed attempts in 15 minutes lock that IP tracker until the window ends. Logout revokes the current session in storage. Without `SHIELD_ADMIN_SECRET`, each process generates a random signing key and sessions end on restart. For multiple instances, use shared Redis and the same random secret on every instance. Serve it over HTTPS.
 - With a global prefix it works both ways: `setGlobalPrefix('api')` serves it at `/api/shield/admin`. To serve it without the prefix use `setGlobalPrefix('api', { exclude: ['shield/admin', 'shield/admin/{*path}'] })` (NestJS 11 and 12 syntax; on NestJS 10 and below use `'shield/admin(.*)'`).
 - If you use a reverse proxy that only routes certain paths to your API, make sure `/shield/admin` (or `/api/...`) reaches it.
 
@@ -410,16 +476,16 @@ All five share the same `{ limit, ttl }` settings, so changing one is a one-line
 
 ### Response headers
 
-Default is the IETF draft-7 style:
+The default `draft-7` compatibility format for a 60-request, one-minute window looks like this.
 
 ```text
 RateLimit-Limit: 60
 RateLimit-Remaining: 41
 RateLimit-Reset: 23
-RateLimit-Policy: 60;w=23
+RateLimit-Policy: 60;w=60
 ```
 
-Rejected requests also get `Retry-After: <seconds>`. Use `standardHeaders: 'draft-6'` for `X-RateLimit-*`.
+Rejected requests also get `Retry-After: <seconds>`. Use `standardHeaders: 'draft-6'` for `X-RateLimit-*`. With `standardHeaders: 'draft-12'`, the [structured fields](https://www.ietf.org/archive/id/draft-ietf-httpapi-ratelimit-headers-12.html) for this example are `RateLimit-Policy: "shield";q=60;w=60` and `RateLimit: "shield";r=41;t=23`. The policy window stays constant as reset time counts down.
 
 ### Errors
 
@@ -431,7 +497,7 @@ Rejections are normal NestJS exceptions (`ShieldRateLimitException` 429, `Shield
 | --- | --- |
 | `ShieldModule.forEnv / forRoot / forRootAsync` | Register the module |
 | `Shield.applyTo(app, config)` | Middleware style registration |
-| `ShieldService` | Ban, unban, list bans, record violations, resolve IPs |
+| `ShieldService` | Ban, unban, list bans, record violations, track application failures, resolve IPs |
 | `ShieldEngine` | Low-level pipeline (`SHIELD_ENGINE` token) |
 | `@RateLimit @SkipShield @Blacklist @Whitelist @SlowDown @MaxPayload @BurstLimit @UserAgentPolicy` | Per-route overrides |
 | `MemoryStorage`, `RedisStorage`, `ShieldStorage` | Storage implementations and the interface for your own |
@@ -478,7 +544,7 @@ The core guard works on any adapter, but `probes` and the dashboard cookie handl
 
 ### Request body size limits
 
-`payload.maxBodyBytes` checks `Content-Length`, raw body bytes when available, and the body available to the shield guard. Since Nest's body parser runs before guards, the guard check does not prevent the parser from buffering a chunked body first. To enforce a byte limit while parsing (including chunked requests), disable Nest's default parser and configure the Express parsers with the same limit:
+`payload.maxBodyBytes` checks `Content-Length`, raw bytes when available, and string or binary bodies. Parsed objects are never reserialized. Since Nest's body parser runs before guards, the guard check does not prevent the parser from buffering a chunked body first. To enforce a byte limit while parsing (including chunked requests), disable Nest's default parser and configure the Express parsers with the same limit:
 
 ```ts
 import express from 'express';

@@ -5,7 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-25
+
+### Changed
+
+- Breaking changes apply to proxy trust, default limits, IPv6 tracking, payload checks and Redis keys. Read the [upgrade notes](README.md) and [Redis contract](conformance/CONTRACT.md) before rolling out shared storage.
+- `forEnv()` now allows 300 requests a minute. Automatic bans count blocked user agents and scanner misses by default. Use `autoBan.on` to include blacklist or rate-limit rejections.
+- Native IPv6 counters and bans cover a /64. Split ban stores now share violation counts too. Redis burst keys drop the extra prefix.
+- Body checks use declared size and available bytes. Configure a parser limit for parsed objects and chunked requests.
+
+### Added
+
+- Observe all or selected layers with `observeOnly`, set verified identity budgets with `limitFor`, and track application failures with `recordFailure`, `isBlocked` and `clearFailure`.
+- Redis storage adds a 100 ms default deadline, circuit breaker, recent ban cache, outage ban replay, per-instance fallback budgets and route-level failure policy. The default IP token bucket can check bans in the same script.
+- Added structured draft-12 response headers, trusted proxy CIDRs, probe exclusions and a standalone Rust Redis interoperability test.
+
+### Fixed
+
+- Express probes count only unmatched 404 responses. Default patterns no longer flag file extensions.
+- The policy window uses the configured TTL. Sliding counters exclude rejected hits. Redis token and leaky buckets use server time.
+- Counter eviction preserves active bans and login lockouts. Concurrent counters are bounded. CIDR lists compile once per snapshot.
+
+### Security
+
+- Removed `trustProxy: true` and Cloudflare's forwarding-chain fallback. Restrict ingress with `trustedProxies`. Header-based limits now hash bounded values and enforce an IP ceiling.
+- Dashboard sessions use a random boot secret unless configured. Shared storage enforces login throttling and logout revocation. Existing cookies expire on upgrade.
+- Replaced the development cleanup dependency with Node's built-in filesystem API.
 
 ## [1.3.5] - 2026-12-25
 

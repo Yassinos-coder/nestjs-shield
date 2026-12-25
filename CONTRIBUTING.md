@@ -21,6 +21,12 @@ npm test
 
 `npm test` builds the TypeScript package and runs the test suite. Redis integration tests can be enabled with `SHIELD_TEST_REDIS_URL` pointing to a test Redis instance.
 
+The development lockfile uses NestJS 12. For compatibility checks on Node 18 use NestJS 10 in an isolated test installation. See the [storage contract](conformance/CONTRACT.md) for the optional Rust test.
+
+## Documentation
+
+Edit the README and matching pages in `docs7/`. Run `npm run docs:prepare` before building the Jekyll site from `docs/`. This refreshes the README and contribution guide includes. No workflow deploys the site.
+
 ## Open a pull request
 
 1. Create a focused branch from `main`.

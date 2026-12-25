@@ -11,7 +11,11 @@ nestjs-shield protects a NestJS API in one module. It gives you rate limiting, a
 export class AppModule {}
 ```
 
-That is a working setup: every route is rate limited, repeat abusers are banned for a while, and scanners hitting `/.env` or `/wp-login.php` are caught. Everything is tuned from environment variables.
+With `forEnv()`, the guard limits matched Nest HTTP routes to 300 requests per minute per IP by default. Health checks and explicitly skipped routes are exempt. Unmatched paths bypass the guard. On Express, scanner misses can still count toward a ban.
+
+**Upgrading from 1.x** — Replace `trustProxy: true` with a verified hop count and restrict ingress peers. The old boolean no longer enables forwarding. Set `SHIELD_LIMIT=60` to keep the previous budget. To restore the previous ban signals, set `autoBan.on` to `['user-agent', 'probe', 'blacklist', 'rate-limit']` alongside your threshold and durations.
+
+IPv6 limits and bans now cover the /64. IP lists and logs retain full addresses. A manual IPv6 ban affects the whole network. Coordinate all shared Redis writers using the [v2 contract](https://github.com/Yassinos-coder/nestjs-shield/blob/main/conformance/CONTRACT.md) before rollout. Migrate active IPv6 bans and drain old burst leases. Existing dashboard sessions require a new login.
 
 ## Install
 
@@ -37,9 +41,9 @@ export class AppModule {}
 
 ```env
 # .env: all optional, these are the defaults
-SHIELD_LIMIT=60                 # requests allowed per window, per client
+SHIELD_LIMIT=300                # requests allowed per window, per client
 SHIELD_TTL=60000                # window length in milliseconds
-SHIELD_TRUST_PROXY=cloudflare   # see "Behind a proxy"
+SHIELD_TRUST_PROXY=false   # see "Behind a proxy"
 REDIS_URL=redis://localhost:6379   # leave empty to keep counters in memory
 ```
 
@@ -49,8 +53,8 @@ The full list of variables is in [Configuration](/configuration).
 
 ```ts
 ShieldModule.forRoot({
-  trustProxy: 'cloudflare',
-  rateLimit: { limit: 60, ttl: 60_000 },
+  trustProxy: false,
+  rateLimit: { limit: 300, ttl: 60_000 },
   autoBan: { threshold: 10, window: 60_000, banDuration: 5 * 60_000 },
   probes: true,
 });
@@ -63,9 +67,9 @@ ShieldModule.forRootAsync({
   imports: [ConfigModule],
   inject: [ConfigService],
   useFactory: (config: ConfigService) => ({
-    trustProxy: 'cloudflare',
+    trustProxy: false,
     storage: { type: 'redis', url: config.getOrThrow('REDIS_URL') },
-    rateLimit: { limit: config.get('RATE_LIMIT', 60), ttl: 60_000 },
+    rateLimit: { limit: config.get('RATE_LIMIT', 300), ttl: 60_000 },
   }),
 });
 ```
@@ -76,7 +80,7 @@ ShieldModule.forRootAsync({
 import { Shield } from 'nestjs-shield';
 
 const app = await NestFactory.create(AppModule);
-Shield.applyTo(app, { rateLimit: { limit: 60, ttl: 60_000 } });
+Shield.applyTo(app, { rateLimit: { limit: 300, ttl: 60_000 } });
 ```
 
-You can combine this with `ShieldModule`; the module's configuration is then reused.
+Use middleware alone to limit all requests, including unmatched paths. Combining it with the module can count matched routes twice.

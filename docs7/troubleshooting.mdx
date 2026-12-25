@@ -35,7 +35,7 @@ The core guard works on any adapter, but `probes` and the dashboard cookie handl
 
 ## Request body size limits
 
-`payload.maxBodyBytes` checks `Content-Length`, raw body bytes when available, and the body available to the shield guard. Since Nest's body parser runs before guards, the guard check does not prevent the parser from buffering a chunked body first. To enforce a byte limit while parsing (including chunked requests), disable Nest's default parser and configure the Express parsers with the same limit:
+`payload.maxBodyBytes` checks `Content-Length`, raw bytes when available, and string or binary bodies. Parsed objects are never reserialized. Since Nest's body parser runs before guards, the guard check does not prevent the parser from buffering a chunked body first. To enforce a byte limit while parsing (including chunked requests), disable Nest's default parser and configure the Express parsers with the same limit:
 
 ```ts
 import express from 'express';

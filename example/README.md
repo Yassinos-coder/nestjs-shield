@@ -40,7 +40,7 @@ curl -i localhost:3000/demo/strict-ua    # 403, curl UA blocked
 # strict route 429
 for i in $(seq 1 10); do curl -s -o /dev/null -w "%{http_code} " localhost:3000/demo/strict; done
 
-# auto-ban after repeated 429s on the strict route
+# Repeated 429s do not trigger an automatic ban by default.
 ```
 
 Switch the storage to Redis by editing `src/app.module.ts`:

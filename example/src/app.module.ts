@@ -20,7 +20,7 @@ import { DemoController } from './controllers/demo.controller';
       },
 
       whitelist: {
-        cidrs: ['127.0.0.1/32'],
+        cidrs: ['192.0.2.1/32'],
       },
 
       blacklist: {

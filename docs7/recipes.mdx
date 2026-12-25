@@ -14,6 +14,10 @@ ShieldModule.forRoot({ storage: { type: 'redis', url: process.env.REDIS_URL } })
 
 The library creates and closes the connection for you (needs `ioredis` installed). Already have a client? Pass `client: yourClient` instead of `url`. If Redis goes down, requests keep working on in-memory counters and a warning is logged at most every 30 seconds.
 
+Redis storage options include `commandTimeout` (100 ms), `circuitBreakMs` (2,000 ms) and `instanceCount` (1). After a failure, Shield pauses Redis calls until the next recovery attempt. The deadline applies to supplied clients too. Disable their offline queue and configure their own timeouts because a deadline cannot cancel queued writes.
+
+Local rate budgets are divided by `instanceCount` with a minimum of one. Each process remembers recently seen bans for up to a minute and replays unexpired local bans on recovery. Counters remain local during an outage. A restart loses pending bans. Set `failOpen: false` to return 503 on storage failures or use `@RateLimit({ limit: 5, ttl: 60_000, failPolicy: 'closed' })` on sensitive routes. Use `'open'` to allow local fallback on a route. Dashboard authentication and unbanning require working storage.
+
 ## Change limits on one route
 
 ```ts
@@ -43,7 +47,7 @@ Other decorators: `@Blacklist`, `@Whitelist`, `@SlowDown`, `@BurstLimit`, `@User
 
 ## Catch vulnerability scanners
 
-Scanners request paths like `/.env` and `/wp-login.php` that your app has no route for, so no guard ever sees them. Turn on `probes` (it is on with `forEnv()`) and those hits count as violations; enough of them and the IP is banned. It needs `autoBan` and the Express adapter.
+Scanners request paths like `/.env` and `/wp-login.php` that your app has no route for, so no guard ever sees them. Turn on `probes` (it is on with `forEnv()`) to count only unmatched 404 responses after completion. Set `probes: { exclude: ['/actuator/*'] }` to ignore selected paths. It needs `autoBan` and the Express adapter.
 
 ```ts
 ShieldModule.forRoot({
@@ -92,7 +96,7 @@ export class SecurityService {
 
 ## Share bans between several apps
 
-Keep bans in one Redis that all your services use, while each service keeps its own counters.
+Use `banStorage` to share bans, violation counters and escalation history. Rate counters stay in the main store.
 
 ```ts
 ShieldModule.forRoot({
@@ -133,5 +137,52 @@ canActivate(context) {
 ## Per-API-key limits
 
 ```ts
-rateLimit: { limit: 1000, ttl: 60_000, keyBy: { header: 'x-api-key' } }   // falls back to the IP when the header is missing
+rateLimit: { limit: 1000, ttl: 60_000, keyBy: { header: 'x-api-key' }, ipLimit: 2000 }
 ```
+
+Use a function key for a verified identity. Authentication must finish before Shield runs. This example assumes middleware has populated `req.account` from a validated session. An empty key falls back to the IP budget.
+
+```ts
+ShieldModule.forRoot({
+  rateLimit: {
+    limit: 100, ttl: 60_000,
+    keyBy: req => {
+      const account = req.account as { id: string } | undefined;
+      return account ? `account:${account.id}` : '';
+    },
+    limitFor: req => (req.account as { paid: boolean }).paid ? 500 : undefined,
+  },
+});
+```
+
+Header values are unverified. Shield hashes a single value up to 4,096 characters and applies an IP ceiling first, even for missing, oversized or repeated headers. Set `ipLimit` to adjust that ceiling. It defaults to `limit`. Auto-ban, burst and slow-down always use the IP tracker.
+
+## Monitor a new rule
+
+```ts
+ShieldModule.forEnv({
+  observeOnly: ['user-agent'],
+  userAgent: { block: [/example-crawler/i] },
+  onEvent: event => {
+    if (event.type === 'observe') metrics.increment('shield.observe', { layer: event.layer });
+  },
+});
+```
+
+Use `true` to observe all layers or list layer names, including `probe`. Observed decisions emit `observe` events with `ip`, `layer`, `reason` and `at`. They do not stop the pipeline, delay requests or issue bans. Counters still advance. Other layers remain enforced. By default only blocked user agents and scanner misses feed automatic bans, including in attack mode.
+
+## Count application failures
+
+```ts
+const key = `login:${accountId}`; // stable internal ID
+const rule = { threshold: 5, window: 600_000 };
+if (await shield.isBlocked(key, rule)) return denyLogin();
+if (await verifyPassword()) {
+  await shield.clearFailure(key);
+  return completeLogin();
+}
+const verdict = await shield.recordFailure(key, rule);
+return denyLogin();
+```
+
+`recordFailure` returns `{ count, expiresAt, blocked }`. The threshold failure sets `blocked` for the remainder of the fixed window. Your application chooses the response. These counters do not ban IPs.

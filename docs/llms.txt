@@ -3,6 +3,7 @@
 > nestjs-shield is an open-source NestJS package for layered API protection: rate limiting, IP allow/block lists, automatic bans, user-agent rules, payload limits, burst limits, slow-down, scanner probes, Redis-backed storage, and an optional admin dashboard.
 
 ## Documentation
+- [Redis contract and v2 migration](https://github.com/Yassinos-coder/nestjs-shield/blob/main/conformance/CONTRACT.md)
 - [Installation, quick start, configuration, recipes, reference, and troubleshooting](https://yassinos-coder.github.io/nestjs-shield/)
 - [Full repository README](https://github.com/Yassinos-coder/nestjs-shield/blob/main/README.md)
 - [Contribution guide](https://github.com/Yassinos-coder/nestjs-shield/blob/main/CONTRIBUTING.md)

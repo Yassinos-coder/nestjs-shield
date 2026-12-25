@@ -3,17 +3,23 @@ title: Behind a proxy
 description: Tell the shield how to find the real visitor IP when your app runs behind Cloudflare, Railway, Render, nginx or a load balancer.
 ---
 
-If your app runs behind Cloudflare, Railway, Render, nginx or any load balancer, the shield must be told how to find the real visitor IP. Without this every visitor looks like the proxy, and they all share one rate limit and one ban.
+Use the socket address for a directly exposed server. Behind a proxy, restrict access to the ingress and configure the address source it controls. Forwarding headers are client input unless the ingress overwrites them or appends a verified hop.
 
-| Your setup | Set |
+| Ingress | Setting |
 | --- | --- |
-| Cloudflare, Railway, Render | `trustProxy: 'cloudflare'` |
-| One reverse proxy (nginx, Caddy, a load balancer) | `trustProxy: 1` |
-| Two proxies in a row | `trustProxy: 2` |
-| A platform with its own header (Fly.io, ...) | `ipHeader: 'fly-client-ip'` |
-| Something unusual | `ipResolver: (req) => ...` |
-| Directly on the internet | leave it unset |
+| [Railway](https://docs.railway.com/networking/public-networking/specs-and-limits) | `ipHeader: 'x-real-ip'` |
+| [Render](https://render.com/articles/how-render-handles-ddos-attacks) | Use a numeric `trustProxy` after verifying the number of hops in `X-Forwarded-For` on every ingress path |
+| Cloudflare directly in front of your origin | `trustProxy: 'cloudflare'` with the current Cloudflare ingress CIDRs |
+| One reverse proxy that appends the peer IP | `trustProxy: 1` |
+| Direct connection | Leave forwarding options unset |
 
-`'cloudflare'` reads `CF-Connecting-IP` first, then the first `X-Forwarded-For` entry, then the socket address.
+```ts
+ShieldModule.forEnv({
+  trustProxy: 1,
+  trustedProxies: ['192.0.2.10/32'], // replace with your actual ingress addresses
+});
+```
 
-The shield also watches for this mistake: if requests arrive from a private address with a forwarding header and `trustProxy` is unset, it logs one warning telling you what to set.
+`trustedProxies` checks the socket peer before reading any forwarding header. An empty list trusts nobody. Without this list, restrict the origin at the network level before enabling any header. Numeric mode walks from the right and stops at the first untrusted address or the configured hop count. Cloudflare mode falls back to the socket when its header is missing or invalid. A custom `ipResolver` handles all trust checks itself.
+
+Before rollout, compare `shield.resolveIp(req)` with the known client address in staging. Check each path to the origin. A supplied `CF-Connecting-IP` must have no effect on Railway or Render. There is no assumed Render hop count.

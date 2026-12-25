@@ -10,12 +10,14 @@ Used by `ShieldModule.forEnv()`.
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `SHIELD_ENABLED` | `true` | Set `false` to switch the shield off |
-| `SHIELD_LIMIT` | `60` | Requests allowed per window, per client |
+| `SHIELD_LIMIT` | `300` | Requests allowed per window, per client |
 | `SHIELD_TTL` | `60000` | Window length in milliseconds |
 | `SHIELD_ALGORITHM` | `token-bucket` | `token-bucket`, `sliding-window`, `sliding-window-log`, `fixed-window`, `leaky-bucket` |
-| `SHIELD_TRUST_PROXY` | off | `cloudflare`, `true`, or a number of proxy hops |
-| `SHIELD_AUTOBAN_THRESHOLD` | `10` | Rejections inside the window that trigger a ban |
-| `SHIELD_AUTOBAN_WINDOW` | `60000` | Window for counting rejections, in ms |
+| `SHIELD_TRUST_PROXY` | off | A positive hop count or `cloudflare` |
+| `SHIELD_TRUSTED_PROXIES` | unset | Comma-separated trusted proxy CIDRs |
+| `SHIELD_IP_HEADER` | unset | Ingress-controlled header such as `x-real-ip` |
+| `SHIELD_AUTOBAN_THRESHOLD` | `10` | Selected violations inside the window that trigger a ban |
+| `SHIELD_AUTOBAN_WINDOW` | `60000` | Window for counting violations, in ms |
 | `SHIELD_AUTOBAN_DURATION` | `300000` | First ban length in ms (doubles on repeat offences) |
 | `SHIELD_BURST_MAX` | off | Max concurrent requests per IP |
 | `SHIELD_MAX_BODY_BYTES` | off | Max request body size |
@@ -24,7 +26,7 @@ Used by `ShieldModule.forEnv()`.
 | `SHIELD_REDIS_URL` or `REDIS_URL` | memory | Use Redis for counters and bans |
 | `SHIELD_DASH` | off | `true` turns on the [admin dashboard](/dashboard) |
 | `SHIELD_ADMIN_USER`, `SHIELD_ADMIN_PASSWORD` | none | Dashboard login (required when the dashboard is on) |
-| `SHIELD_ADMIN_SECRET` | derived | Optional key that signs the dashboard session cookie |
+| `SHIELD_ADMIN_SECRET` | random at startup | Set the same strong signing secret on all instances |
 
 Anything you pass to `forEnv()` overrides the environment, for example `ShieldModule.forEnv({ userAgent: { requirePresent: true } })`.
 
@@ -35,11 +37,13 @@ For `forRoot` and `forRootAsync`:
 ```ts
 ShieldModule.forRoot({
   enabled: true,                      // master switch
+  observeOnly: false,                 // true or a list such as ['rate-limit']
 
   // ---- who is the client? -------------------------------------------------
-  trustProxy: 'cloudflare',           // false | true | number | 'cloudflare'
-  ipHeader: 'fly-client-ip',          // read the IP from this header instead
-  ipResolver: (req) => '...',         // or compute it yourself
+  trustProxy: false,                  // or a hop count or 'cloudflare'
+  // trustedProxies: ['192.0.2.10/32'],
+  // ipHeader: 'x-real-ip',          // read the IP from this header instead
+  // ipResolver: (req) => '...',         // or compute it yourself
 
   // ---- where counters live ------------------------------------------------
   storage: 'memory',                  // default. Or { type: 'memory', maxKeys: 100_000 }
@@ -51,15 +55,16 @@ ShieldModule.forRoot({
   // ---- the layers (all optional) -----------------------------------------
   rateLimit: {
     algorithm: 'token-bucket',        // see Algorithms in the reference
-    limit: 60,                        // requests per window
+    limit: 300,                        // requests per window
     ttl: 60_000,                      // window, ms
     keyBy: 'ip',                      // 'ip' | { header: 'x-api-key' } | (req) => string
     skip: (req) => false,             // exempt some requests from the limit only
     headers: true,                    // send RateLimit-* headers
-    standardHeaders: 'draft-7',       // or 'draft-6' (X-RateLimit-*)
+    standardHeaders: 'draft-7',       // or 'draft-6' or 'draft-12'
   },
   autoBan: {
-    threshold: 10,                    // rejections that trigger a ban...
+    on: ['user-agent', 'probe'],      // optionally include 'blacklist' and 'rate-limit'
+    threshold: 10,                    // violations that trigger a ban...
     window: 60_000,                   // ...within this many ms
     banDuration: 300_000,             // first ban, ms
     escalate: true,                   // double on every repeat
@@ -74,8 +79,8 @@ ShieldModule.forRoot({
 
   // ---- extras -------------------------------------------------------------
   skipPaths: ['/health', '/metrics*'], // ignored entirely. '*' at the end = prefix. [] disables the defaults
-  probes: true,                       // count scanner hits (true, or { paths: [...] })
-  rules: { load: async () => ({ blacklist: { ips: [...] } }), refreshMs: 30_000 },
+  probes: { exclude: ['/actuator/*'] }, // optional paths list replaces defaults
+  rules: { load: async () => ({ blacklist: { ips: ['192.0.2.1'] } }), refreshMs: 30_000 },
 
   // ---- observability ------------------------------------------------------
   response: {

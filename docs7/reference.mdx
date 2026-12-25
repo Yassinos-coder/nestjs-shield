@@ -17,16 +17,16 @@ All five share the same `limit` and `ttl` settings, so changing one is a one-lin
 
 ## Response headers
 
-Default is the IETF draft-7 style:
+The default `draft-7` compatibility format for a 60-request, one-minute window looks like this.
 
 ```text
 RateLimit-Limit: 60
 RateLimit-Remaining: 41
 RateLimit-Reset: 23
-RateLimit-Policy: 60;w=23
+RateLimit-Policy: 60;w=60
 ```
 
-Rejected requests also get `Retry-After: <seconds>`. Use `standardHeaders: 'draft-6'` for `X-RateLimit-*`.
+Rejected requests also get `Retry-After: <seconds>`. Use `standardHeaders: 'draft-6'` for `X-RateLimit-*`. With `standardHeaders: 'draft-12'`, the [structured fields](https://www.ietf.org/archive/id/draft-ietf-httpapi-ratelimit-headers-12.html) for this example are `RateLimit-Policy: "shield";q=60;w=60` and `RateLimit: "shield";r=41;t=23`. The policy window stays constant as reset time counts down.
 
 ## Errors
 
@@ -38,7 +38,7 @@ Rejections are normal NestJS exceptions (`ShieldRateLimitException` 429, `Shield
 | --- | --- |
 | `ShieldModule.forEnv / forRoot / forRootAsync` | Register the module |
 | `Shield.applyTo(app, config)` | Middleware style registration |
-| `ShieldService` | Ban, unban, list bans, record violations, resolve IPs |
+| `ShieldService` | Ban, unban, list bans, record violations, track application failures, resolve IPs |
 | `ShieldEngine` | Low-level pipeline (`SHIELD_ENGINE` token) |
 | `@RateLimit @SkipShield @Blacklist @Whitelist @SlowDown @MaxPayload @BurstLimit @UserAgentPolicy` | Per-route overrides |
 | `MemoryStorage`, `RedisStorage`, `ShieldStorage` | Storage implementations and the interface for your own |
