@@ -77,3 +77,40 @@ for (const [name, create] of storageFactories) {
     }
   });
 }
+
+if (process.env.SHIELD_TEST_REDIS_URL) {
+  test('Redis combines bans and token charging, preserves longer bans and uses its own clock', async t => {
+    const { ShieldEngine, ShieldService } = require('../dist');
+    const Redis = require('ioredis');
+    const client = new Redis(process.env.SHIELD_TEST_REDIS_URL);
+    t.after(() => client.quit());
+    const prefix = 'shield-test:' + require('node:crypto').randomUUID();
+    const store = new RedisStorage({ client, keyPrefix: prefix });
+    const config = { autoBan: { threshold: 1, window: 60000, banDuration: 60000 }, rateLimit: { limit: 1, ttl: 60000 } };
+    const engine = new ShieldEngine(config, store);
+    const service = new ShieldService(config, store);
+    const ip = '192.0.2.1';
+    const run = () => engine.run({ ip, headers: {} }, { setHeader() {} });
+    await service.ban(ip, 60000);
+    await store.extendBan('shield:ban:' + ip, String(Date.now() + 1000));
+    assert.ok(await client.pttl(prefix + ':shield:ban:' + ip) > 10000);
+    assert.equal((await run()).exception.getStatus(), 403);
+    assert.equal(await client.exists(prefix + ':shield:rl:token-bucket:' + ip), 0);
+    await service.unban(ip);
+    assert.ok((await run()).allowed);
+    assert.equal((await run()).exception.getStatus(), 429);
+    const now = Date.now;
+    try {
+      Date.now = () => now() + 86400000;
+      assert.equal((await run()).exception.getStatus(), 429);
+    } finally {
+      Date.now = now;
+    }
+    for (let i = 0; i < 5; i++) await store.slidingWindowCounter('window', 60000, 1);
+    const keys = await store.scan('window:', 10);
+    assert.equal(keys.length, 1);
+    assert.equal(await store.get(keys[0]), '1');
+    await store.incrementConcurrent('shield:burst:' + ip);
+    assert.equal(await client.get(prefix + ':shield:burst:' + ip), '1');
+  });
+}
