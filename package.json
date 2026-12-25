@@ -1,6 +1,6 @@
 {
   "name": "nestjs-shield",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "description": "Layered API protection for NestJS: rate limiting, IP allow/block lists, auto-ban, slow-down, UA filtering, burst caps, payload limits. Pluggable storage (memory/Redis).",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -35,7 +35,10 @@
     "slow-down",
     "redis"
   ],
-  "author": { "name": "Yassine Castro", "url": "https://yassinecastro.com" },
+  "author": {
+    "name": "Yassine Castro",
+    "url": "https://yassinecastro.com"
+  },
   "license": "MIT",
   "homepage": "https://yassinos-coder.github.io/nestjs-shield/",
   "repository": {

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.5] - 2026-12-25
+
+### Security
+
+- With a numeric `trustProxy`, the client address is now the one the trusted proxy saw. It was read one entry too far to the left of `X-Forwarded-For`, so a client could write any address there to get past bans, rate limits and whitelists when the proxy appended to the header. If you raised `trustProxy` by one to compensate, set it back to the real number of proxies.
+
 ### Changed
 
 - Author and website link in the README and package metadata.

@@ -21,7 +21,9 @@ export class IpUtil {
       const parts = list.split(',').map((s) => s.trim()).filter(Boolean);
       if (parts.length) {
         if (typeof trustProxy === 'number') {
-          const idx = Math.max(0, parts.length - trustProxy - 1);
+          // Each trusted proxy appends the address it saw, so the client is that many entries from the end. Anything
+          // further left was written by the client.
+          const idx = Math.max(0, parts.length - trustProxy);
           if (parts[idx]) return IpUtil.normalize(parts[idx]);
         }
         return IpUtil.normalize(parts[0]);
