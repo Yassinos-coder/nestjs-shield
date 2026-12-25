@@ -1,4 +1,4 @@
-import { KEY_BAN, KEY_BAN_COUNT } from '../shield.constants';
+import { KEY_BAN, KEY_BAN_COUNT, KEY_VIOLATIONS } from '../shield.constants';
 import type {
   CounterResult,
   ShieldStorage,
@@ -71,7 +71,8 @@ export class SplitBanStorage implements ShieldStorage {
   }
 
   private storageFor(key: string): ShieldStorage {
-    const banKey = key.startsWith(`${KEY_BAN}:`) || key.startsWith(`${KEY_BAN_COUNT}:`);
+    const banKey = key.startsWith(`${KEY_BAN}:`) || key.startsWith(`${KEY_BAN_COUNT}:`)
+      || key.startsWith(`${KEY_VIOLATIONS}:`);
     return banKey ? this.bans : this.main;
   }
 }

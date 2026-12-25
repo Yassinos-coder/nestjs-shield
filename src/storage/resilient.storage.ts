@@ -30,6 +30,7 @@ export class ResilientStorage implements ShieldStorage {
   private probing = false;
   private readonly pending = new Map<string, string>();
   private readonly instances: number;
+  private readonly pruneTimer: NodeJS.Timeout;
   private lastWarning = 0;
   private usingFallback = false;
 
@@ -38,6 +39,11 @@ export class ResilientStorage implements ShieldStorage {
     private readonly options: ResilientStorageOptions,
   ) {
     this.instances = Math.max(1, Math.floor(options.instanceCount || 1));
+    this.pruneTimer = setInterval(() => {
+      const now = Date.now();
+      for (const [key, expiry] of this.pending) if (Number(expiry) <= now) this.pending.delete(key);
+    }, 30000);
+    this.pruneTimer.unref();
   }
 
   private budget(storage: ShieldStorage, limit: number): number {
@@ -52,8 +58,7 @@ export class ResilientStorage implements ShieldStorage {
       const budget = this.budget(storage, capacity);
       return storage.consumeToken(key, budget, budget / ttlMs);
     });
-    if (typeof result === 'string') await this.cacheBan(banKey, result);
-    else if (!this.usingFallback) await this.fallback.delete(banKey);
+    if (!this.usingFallback) await this.cacheBan(banKey, typeof result === 'string' ? result : null);
     return result;
   }
 
@@ -125,6 +130,8 @@ export class ResilientStorage implements ShieldStorage {
   }
 
   async dispose(): Promise<void> {
+    clearInterval(this.pruneTimer);
+    this.pending.clear();
     await this.primary.dispose?.();
     await this.fallback.dispose?.();
     await this.options.onDispose?.();
@@ -150,7 +157,9 @@ export class ResilientStorage implements ShieldStorage {
       const ttl = Number(expiry) - Date.now();
       if (ttl > 0) {
         if (this.primary.extendBan) await this.primary.extendBan(key, expiry);
-        else await this.primary.set(key, expiry, ttl);
+        else if (Number(await this.primary.get(key)) < Number(expiry)) {
+          await this.primary.set(key, expiry, ttl);
+        }
       }
       if (this.pending.get(key) === expiry) this.pending.delete(key);
     }

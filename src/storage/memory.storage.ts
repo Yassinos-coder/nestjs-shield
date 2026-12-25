@@ -28,6 +28,7 @@ export interface MemoryStorageOptions {
 
 export class MemoryStorage implements ShieldStorage {
   private readonly maxKeys: number;
+  private readonly attempts = new Map<string, Entry>();
   private readonly bans = new Map<string, Entry>();
   private readonly map = new Map<string, Entry>();
   private readonly buckets = new Map<string, BucketEntry>();
@@ -42,10 +43,18 @@ export class MemoryStorage implements ShieldStorage {
 
   async increment(key: string, ttlMs: number, by = 1): Promise<CounterResult> {
     const now = Date.now();
-    const existing = this.map.get(key);
+    const login = key.startsWith('shield:admin:login:');
+    const existing = (login ? this.attempts : this.map).get(key);
     if (!existing || existing.expiresAt <= now) {
       const entry: Entry = { value: String(by), expiresAt: now + ttlMs };
-      this.set_(key, entry);
+      if (login) {
+        if (!existing && this.attempts.size >= this.maxKeys) {
+          return { count: Number.MAX_SAFE_INTEGER, expiresAt: entry.expiresAt };
+        }
+        this.attempts.set(key, entry);
+      } else {
+        this.set_(key, entry);
+      }
       return { count: by, expiresAt: entry.expiresAt };
     }
     const next = Number(existing.value) + by;
@@ -179,7 +188,7 @@ export class MemoryStorage implements ShieldStorage {
 
   async get(key: string): Promise<string | null> {
     const now = Date.now();
-    const e = this.bans.get(key) ?? this.map.get(key);
+    const e = this.bans.get(key) ?? this.attempts.get(key) ?? this.map.get(key);
     if (!e || e.expiresAt <= now) return null;
     return e.value;
   }
@@ -189,6 +198,7 @@ export class MemoryStorage implements ShieldStorage {
   }
 
   async delete(key: string): Promise<void> {
+    this.attempts.delete(key);
     this.bans.delete(key);
     this.map.delete(key);
     this.buckets.delete(key);
@@ -199,10 +209,12 @@ export class MemoryStorage implements ShieldStorage {
   async scan(prefix: string, limit: number): Promise<string[]> {
     const now = Date.now();
     const keys: string[] = [];
-    for (const [key, entry] of prefix.startsWith('shield:ban:') ? this.bans : this.map) {
-      if (keys.length >= limit) break;
-      if (entry.expiresAt <= now || !key.startsWith(prefix)) continue;
-      keys.push(key);
+    const maps = prefix.startsWith('shield:ban:') ? [this.bans] : [this.bans, this.attempts, this.map];
+    for (const map of maps) {
+      for (const [key, entry] of map) {
+        if (keys.length >= limit) return keys;
+        if (entry.expiresAt > now && key.startsWith(prefix)) keys.push(key);
+      }
     }
     return keys;
   }
@@ -226,6 +238,7 @@ export class MemoryStorage implements ShieldStorage {
       clearInterval(this.sweepTimer);
       this.sweepTimer = null;
     }
+    this.attempts.clear();
     this.bans.clear();
     this.map.clear();
     this.buckets.clear();
@@ -264,6 +277,7 @@ export class MemoryStorage implements ShieldStorage {
 
   private sweep(): void {
     const now = Date.now();
+    for (const [k, v] of this.attempts) if (v.expiresAt <= now) this.attempts.delete(k);
     for (const [k, v] of this.bans) if (v.expiresAt <= now) this.bans.delete(k);
     for (const [k, v] of this.map) if (v.expiresAt <= now) this.map.delete(k);
     for (const [k, v] of this.buckets) if (v.expiresAt <= now) this.buckets.delete(k);

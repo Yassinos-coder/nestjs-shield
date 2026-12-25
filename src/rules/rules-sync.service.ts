@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { SHIELD_CONFIG } from '../shield.constants';
+import { IpUtil } from '../utils/ip.util';
 import type { IpListConfig, ShieldConfig } from '../shield.types';
 
 const DEFAULT_REFRESH_MS = 30_000;
@@ -31,8 +32,12 @@ export class RulesSyncService implements OnModuleInit, OnModuleDestroy {
     if (!this.config.rules) return;
     try {
       const loaded = await this.config.rules.load();
-      this.config.whitelist = this.merge(this.baseWhitelist, loaded.whitelist);
-      this.config.blacklist = { ...this.baseBlacklist, ...this.merge(this.baseBlacklist, loaded.blacklist) };
+      const whitelist = this.merge(this.baseWhitelist, loaded.whitelist);
+      const blacklist = this.merge(this.baseBlacklist, loaded.blacklist);
+      if (whitelist.cidrs) IpUtil.compile(whitelist.cidrs);
+      if (blacklist.cidrs) IpUtil.compile(blacklist.cidrs);
+      this.config.whitelist = whitelist;
+      this.config.blacklist = { ...this.baseBlacklist, ...blacklist };
     } catch (error) {
       this.logger.warn(`Could not reload address rules, keeping the last ones: ${error instanceof Error ? error.message : String(error)}`);
     }
