@@ -119,11 +119,6 @@ export interface AdminCredentials {
   password: string;
 }
 
-export interface LoginAttempt {
-  count: number;
-  resetAt: number;
-}
-
 export interface BanInput {
   ip: string;
   minutes: number;

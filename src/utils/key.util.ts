@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { AnyRequest, KeyByOption } from '../shield.types';
 
 export class KeyUtil {
@@ -6,8 +7,8 @@ export class KeyUtil {
     if (typeof keyBy === 'function') return keyBy(req);
     if (typeof keyBy === 'object' && 'header' in keyBy) {
       const v = req.headers[keyBy.header.toLowerCase()];
-      if (!v) return ip;
-      return Array.isArray(v) ? v.join(',') : String(v);
+      if (typeof v !== 'string' || !v || v.length > 4096) return ip;
+      return 'header:' + createHash('sha256').update(v).digest('hex');
     }
     return ip;
   }

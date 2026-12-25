@@ -12,6 +12,12 @@ export type RateLimitAlgorithm =
 export type KeyByOption = 'ip' | { header: string } | ((req: AnyRequest) => string);
 
 export interface RateLimitConfig {
+  /** Override Redis failure handling for this route. */
+  failPolicy?: 'open' | 'closed';
+  /** Resolve a budget for an authenticated function key. Return undefined for the base limit. */
+  limitFor?: (req: AnyRequest) => number | undefined;
+  /** Shared ceiling for header keys. Defaults to limit. */
+  ipLimit?: number;
   /** Counting strategy. Defaults to `token-bucket`. */
   algorithm?: RateLimitAlgorithm;
   /** Requests allowed per window. */
@@ -24,8 +30,8 @@ export interface RateLimitConfig {
   skip?: (req: AnyRequest) => boolean;
   /** Send `RateLimit-*` response headers. Defaults to true. */
   headers?: boolean;
-  /** Header style: `draft-7` (default) or the older `X-RateLimit-*` `draft-6`. */
-  standardHeaders?: 'draft-6' | 'draft-7';
+  /** Header style: `draft-7` (default) or structured draft-12 or the older `X-RateLimit-*` `draft-6`. */
+  standardHeaders?: 'draft-6' | 'draft-7' | 'draft-12';
 }
 
 export interface IpListConfig {
@@ -37,8 +43,17 @@ export interface BlacklistConfig extends IpListConfig {
   statusCode?: number;
 }
 
+export type BanSignal = 'blacklist' | 'user-agent' | 'probe' | 'rate-limit';
+export type ObservationLayer = ShieldLayer | 'probe';
+export interface FailureRule {
+  threshold: number;
+  window: number;
+}
+
 export interface AutoBanConfig {
-  /** Rejected requests (429/403) inside `window` that trigger a ban. */
+  /** Defaults to user-agent and probe. */
+  on?: BanSignal[];
+  /** Selected signals inside `window` that trigger a ban. */
   threshold: number;
   /** Counting window in milliseconds. */
   window: number;
@@ -108,6 +123,12 @@ export interface RedisStorageOption {
    * Defaults to true.
    */
   failOpen?: boolean;
+  /** Operation deadline in ms, including supplied clients. Defaults to 100. */
+  commandTimeout?: number;
+  /** Cooldown after a failed command in ms. Defaults to 2000. */
+  circuitBreakMs?: number;
+  /** Divide local fallback rate budgets by this many instances. */
+  instanceCount?: number;
 }
 
 export type StorageOption =
@@ -116,10 +137,11 @@ export type StorageOption =
   | { type: 'memory'; maxKeys?: number }
   | RedisStorageOption;
 
-export type TrustProxyOption = boolean | number | 'cloudflare';
+export type TrustProxyOption = false | number | 'cloudflare';
 
 export interface ProbeConfig {
   /** Paths that count as a scanner probe. Defaults to a list of common ones (`/.env`, `/wp-login.php`, ...). */
+  exclude?: (string | RegExp)[];
   paths?: (string | RegExp)[];
 }
 
@@ -136,6 +158,7 @@ export interface RulesConfig {
 }
 
 export type ShieldEvent =
+  | { type: 'observe'; at: number; ip: string; layer: ObservationLayer; reason: string }
   | { type: 'reject'; at: number; ip: string; layer: ShieldLayer; reason: string; status: number; method: string; path: string }
   | { type: 'ban'; at: number; ip: string; durationMs: number; source: 'auto' | 'manual' | 'probe' }
   | { type: 'unban'; at: number; ip: string }
@@ -143,14 +166,13 @@ export type ShieldEvent =
   | { type: 'storage-recovered'; at: number };
 
 export interface ShieldConfig {
+  /** Report decisions without enforcing the selected layers. */
+  observeOnly?: boolean | ObservationLayer[];
   /** Master switch. Defaults to true. */
   enabled?: boolean;
-  /**
-   * How to find the real client IP.
-   * `false` (default): the socket address. `true`: first `X-Forwarded-For` entry. A number: trust that many proxies.
-   * `'cloudflare'`: the `CF-Connecting-IP` header, then `X-Forwarded-For`, then the socket (Cloudflare, Railway, Render).
-   * Set this whenever your app sits behind a proxy, or every visitor will share one rate limit.
-   */
+  /** Restrict forwarding headers to these socket peers and intermediate proxies. */
+  trustedProxies?: string[];
+  /** Trust a fixed hop count or an ingress that overwrites CF-Connecting-IP. */
   trustProxy?: TrustProxyOption;
   /** Read the client IP from this header instead (for example `fly-client-ip`). Falls back to `trustProxy`. */
   ipHeader?: string;

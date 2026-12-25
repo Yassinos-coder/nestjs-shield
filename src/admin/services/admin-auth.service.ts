@@ -9,10 +9,11 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { createHash, createHmac, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { SHIELD_ENGINE } from '../../shield.constants';
 import type { ShieldEngine } from '../../shield.engine';
 import type { AnyRequest, AnyResponse } from '../../shield.types';
+import { IpUtil } from '../../utils/ip.util';
 import { AdminRequestValidator } from '../validators/admin-request.validator';
 import {
   ADMIN_COOKIE_NAME,
@@ -20,27 +21,26 @@ import {
   ENV_SECRET,
   LOGIN_LOCK_MS,
   LOGIN_MAX_FAILURES,
-  LOGIN_MAX_TRACKED,
   SESSION_TTL_MS,
 } from '../constants/admin.constants';
-import type { AdminCredentials, AdminPageState, LoginAttempt } from '../interfaces';
+import type { AdminCredentials, AdminPageState } from '../interfaces';
 import { AdminHttpUtil } from '../utils/admin-http.util';
 import { AdminEnvValidator } from '../validators/admin-env.validator';
 
 @Injectable()
 export class AdminAuthService {
-  private readonly attempts = new Map<string, LoginAttempt>();
+  private readonly secret = process.env[ENV_SECRET]?.trim() || randomBytes(32);
 
   constructor(@Inject(SHIELD_ENGINE) private readonly engine: ShieldEngine) {}
 
-  pageState(req: AnyRequest): AdminPageState {
+  async pageState(req: AnyRequest): Promise<AdminPageState> {
     if (!AdminEnvValidator.isEnabled()) return 'disabled';
     if (!AdminEnvValidator.credentials()) return 'misconfigured';
-    return this.hasValidSession(req) ? 'dashboard' : 'login';
+    return await this.hasValidSession(req) ? 'dashboard' : 'login';
   }
 
-  assertApiAccess(req: AnyRequest): void {
-    const state = this.pageState(req);
+  async assertApiAccess(req: AnyRequest): Promise<void> {
+    const state = await this.pageState(req);
     if (state === 'disabled') throw new NotFoundException();
     if (state === 'misconfigured') {
       throw new ServiceUnavailableException(
@@ -53,7 +53,7 @@ export class AdminAuthService {
     }
   }
 
-  login(req: AnyRequest, res: AnyResponse, body: unknown): void {
+  async login(req: AnyRequest, res: AnyResponse, body: unknown): Promise<void> {
     if (!AdminEnvValidator.isEnabled()) throw new NotFoundException();
     const credentials = AdminEnvValidator.credentials();
     if (!credentials) {
@@ -62,39 +62,38 @@ export class AdminAuthService {
       );
     }
 
-    const ip = this.engine.resolveIp(req);
-    this.assertNotLocked(ip);
-
+    const key = `shield:admin:login:${IpUtil.tracker(this.engine.resolveIp(req))}`;
+    const storage = this.engine.getStorage();
     const { username, password } = this.parseLogin(body);
-    if (!this.matches(credentials, username, password)) {
-      this.recordFailure(ip);
-      throw new UnauthorizedException('Invalid credentials');
+    // Reserve the attempt atomically before verification so concurrent requests share the cap.
+    const { count } = await storage.increment(key, LOGIN_LOCK_MS);
+    if (count > LOGIN_MAX_FAILURES) {
+      throw new HttpException('Too many login attempts, try again later', HttpStatus.TOO_MANY_REQUESTS);
     }
+    if (!this.matches(credentials, username, password)) throw new UnauthorizedException('Invalid credentials');
+    await storage.delete(key);
 
-    this.attempts.delete(ip);
-    this.issueSession(req, res, credentials);
+    const expiresAt = Date.now() + SESSION_TTL_MS;
+    const version = randomBytes(24).toString('hex');
+    await storage.set('shield:admin:session:' + version, String(expiresAt), SESSION_TTL_MS);
+    const payload = `${expiresAt}.${version}`;
+    const value = `${payload}.${this.sign(payload)}`;
+    AdminHttpUtil.setHeader(res, 'Set-Cookie', this.cookie(req, value, SESSION_TTL_MS / 1000));
   }
 
-  logout(req: AnyRequest, res: AnyResponse): void {
+  async logout(req: AnyRequest, res: AnyResponse): Promise<void> {
+    const version = AdminHttpUtil.readCookie(req, ADMIN_COOKIE_NAME)?.split('.')[1];
+    if (version) await this.engine.getStorage().delete('shield:admin:session:' + version);
     AdminHttpUtil.setHeader(res, 'Set-Cookie', this.cookie(req, '', 0));
   }
 
-  private hasValidSession(req: AnyRequest): boolean {
-    const credentials = AdminEnvValidator.credentials();
-    if (!credentials) return false;
-    const value = AdminHttpUtil.readCookie(req, ADMIN_COOKIE_NAME);
-    if (!value) return false;
-
-    const [expiresAt, signature] = value.split('.');
-    if (!expiresAt || !signature) return false;
+  private async hasValidSession(req: AnyRequest): Promise<boolean> {
+    const parts = AdminHttpUtil.readCookie(req, ADMIN_COOKIE_NAME)?.split('.');
+    if (parts?.length !== 3) return false;
+    const [expiresAt, version, signature] = parts;
     if (!(Number(expiresAt) > Date.now())) return false;
-    return this.safeEqual(signature, this.sign(expiresAt, credentials));
-  }
-
-  private issueSession(req: AnyRequest, res: AnyResponse, credentials: AdminCredentials): void {
-    const expiresAt = String(Date.now() + SESSION_TTL_MS);
-    const value = `${expiresAt}.${this.sign(expiresAt, credentials)}`;
-    AdminHttpUtil.setHeader(res, 'Set-Cookie', this.cookie(req, value, SESSION_TTL_MS / 1000));
+    if (!this.safeEqual(signature, this.sign(`${expiresAt}.${version}`))) return false;
+    return await this.engine.getStorage().get('shield:admin:session:' + version) === expiresAt;
   }
 
   private cookie(req: AnyRequest, value: string, maxAgeSec: number): string {
@@ -109,9 +108,8 @@ export class AdminAuthService {
     return parts.join('; ');
   }
 
-  private sign(payload: string, credentials: AdminCredentials): string {
-    const secret = process.env[ENV_SECRET] || `${credentials.user}:${credentials.password}`;
-    return createHmac('sha256', secret).update(payload).digest('hex');
+  private sign(payload: string): string {
+    return createHmac('sha256', this.secret).update(payload).digest('hex');
   }
 
   private matches(credentials: AdminCredentials, username: string, password: string): boolean {
@@ -132,36 +130,6 @@ export class AdminAuthService {
       throw new BadRequestException('username and password are required');
     }
     return { username: input.username, password: input.password };
-  }
-
-  private assertNotLocked(ip: string): void {
-    const attempt = this.attempts.get(ip);
-    if (!attempt) return;
-    if (attempt.resetAt <= Date.now()) {
-      this.attempts.delete(ip);
-      return;
-    }
-    if (attempt.count < LOGIN_MAX_FAILURES) return;
-    throw new HttpException('Too many login attempts, try again later', HttpStatus.TOO_MANY_REQUESTS);
-  }
-
-  private recordFailure(ip: string): void {
-    if (this.attempts.size >= LOGIN_MAX_TRACKED) this.pruneAttempts();
-    const attempt = this.attempts.get(ip);
-    if (!attempt || attempt.resetAt <= Date.now()) {
-      this.attempts.set(ip, { count: 1, resetAt: Date.now() + LOGIN_LOCK_MS });
-      return;
-    }
-    attempt.count += 1;
-  }
-
-  private pruneAttempts(): void {
-    const now = Date.now();
-    for (const [ip, attempt] of this.attempts) {
-      if (attempt.resetAt <= now) this.attempts.delete(ip);
-    }
-    if (this.attempts.size < LOGIN_MAX_TRACKED) return;
-    this.attempts.clear();
   }
 
   private isMutation(req: AnyRequest): boolean {

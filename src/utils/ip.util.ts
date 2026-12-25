@@ -6,37 +6,43 @@ const CLOUDFLARE_HEADER = 'cf-connecting-ip';
 const PRIVATE_RANGES = new Set(['private', 'loopback', 'uniqueLocal', 'linkLocal', 'carrierGradeNat', 'unspecified']);
 
 export class IpUtil {
-  static resolve(req: AnyRequest, trustProxy: TrustProxyOption = false, ipHeader?: string): string {
+  private static readonly ranges = new WeakMap<string[], ReturnType<typeof ipaddr.parseCIDR>[]>();
+
+  /** Compile immutable rule snapshots once, including newly loaded lists. */
+  static compile(cidrs: string[]): ReturnType<typeof ipaddr.parseCIDR>[] {
+    const cached = IpUtil.ranges.get(cidrs);
+    if (cached) return cached;
+    const ranges = cidrs.map(cidr => ipaddr.parseCIDR(cidr));
+    IpUtil.ranges.set(cidrs, ranges);
+    return ranges;
+  }
+
+  static resolve(req: AnyRequest, trustProxy: TrustProxyOption = false, ipHeader?: string, trustedProxies?: string[]): string {
+    const peer = req.socket?.remoteAddress || req.connection?.remoteAddress;
+    const direct = IpUtil.normalize(peer || (trustedProxies ? undefined : req.ip) || '0.0.0.0');
+    if (trustedProxies && (!peer || !IpUtil.matches(direct, [], trustedProxies))) return direct;
     const fromHeader = IpUtil.validHeader(req, ipHeader);
     if (fromHeader) return fromHeader;
+    if (trustProxy === 'cloudflare') return IpUtil.validHeader(req, CLOUDFLARE_HEADER) ?? direct;
+    if (typeof trustProxy !== 'number' || !Number.isSafeInteger(trustProxy) || trustProxy < 1) return direct;
 
-    if (trustProxy === 'cloudflare') {
-      const cloudflare = IpUtil.validHeader(req, CLOUDFLARE_HEADER);
-      return cloudflare ?? IpUtil.resolve(req, true);
+    const parts = String(req.headers['x-forwarded-for'] ?? '').split(',');
+    let address = direct;
+    for (let i = 1; i <= Math.min(parts.length, trustProxy); i++) {
+      if (trustedProxies && !IpUtil.matches(address, [], trustedProxies)) break;
+      const candidate = parts[parts.length - i].trim();
+      if (!isIP(candidate)) break;
+      address = IpUtil.normalize(candidate);
     }
+    return address;
+  }
 
-    const xff = req.headers['x-forwarded-for'];
-    if (trustProxy && xff) {
-      const list = Array.isArray(xff) ? xff.join(',') : String(xff);
-      const parts = list.split(',').map((s) => s.trim()).filter(Boolean);
-      if (parts.length) {
-        if (typeof trustProxy === 'number') {
-          // Each trusted proxy appends the address it saw, so the client is that many entries from the end. Anything
-          // further left was written by the client.
-          const idx = Math.max(0, parts.length - trustProxy);
-          if (parts[idx]) return IpUtil.normalize(parts[idx]);
-        }
-        return IpUtil.normalize(parts[0]);
-      }
-    }
-
-    if (trustProxy && Array.isArray(req.ips) && req.ips.length > 0) {
-      return IpUtil.normalize(req.ips[0]);
-    }
-
-    const direct =
-      req.ip || req.socket?.remoteAddress || req.connection?.remoteAddress || '0.0.0.0';
-    return IpUtil.normalize(direct);
+  /** Use the network address for IPv6 counters, retaining full addresses for IP rules. */
+  static tracker(ip: string): string {
+    if (isIP(ip) !== 6) return ip;
+    const address = ipaddr.process(ip);
+    if (address.kind() === 'ipv4') return address.toString();
+    return ipaddr.fromByteArray(address.toByteArray().fill(0, 8)).toString();
   }
 
   static isPrivate(ip: string): boolean {
@@ -50,8 +56,8 @@ export class IpUtil {
   private static validHeader(req: AnyRequest, name?: string): string | null {
     if (!name) return null;
     const raw = req.headers[name.toLowerCase()];
-    const value = IpUtil.normalize(Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? ''));
-    return isIP(value) !== 0 ? value : null;
+    if (typeof raw !== 'string' || !isIP(raw.trim())) return null;
+    return IpUtil.normalize(raw);
   }
 
   static normalize(addr: string): string {
@@ -75,19 +81,8 @@ export class IpUtil {
       return false;
     }
 
-    for (const cidr of cidrs) {
-      try {
-        const [range, prefix] = ipaddr.parseCIDR(cidr);
-        if (parsed.kind() !== range.kind()) continue;
-        if (parsed.kind() === 'ipv4') {
-          if ((parsed as ipaddr.IPv4).match([range as ipaddr.IPv4, prefix])) return true;
-        } else {
-          if ((parsed as ipaddr.IPv6).match([range as ipaddr.IPv6, prefix])) return true;
-        }
-      } catch {
-        continue;
-      }
-    }
-    return false;
+    return IpUtil.compile(cidrs).some(([range, prefix]) =>
+      parsed.kind() === range.kind() && parsed.match(range, prefix),
+    );
   }
 }

@@ -6,9 +6,9 @@ import { AdminAuthService } from '../services/admin-auth.service';
 export class AdminSessionGuard implements CanActivate {
   constructor(private readonly auth: AdminAuthService) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<AnyRequest>();
-    this.auth.assertApiAccess(req);
+    await this.auth.assertApiAccess(req);
     return true;
   }
 }

@@ -50,9 +50,7 @@ export class PayloadCheck {
     if (req.rawBody !== undefined) return req.rawBody.byteLength;
     if (typeof req.body === 'string') return Buffer.byteLength(req.body);
     if (req.body instanceof Uint8Array) return req.body.byteLength;
-    if (req.body === undefined) return undefined;
-    const serialized = JSON.stringify(req.body);
-    return serialized === undefined ? undefined : Buffer.byteLength(serialized);
+    return undefined;
   }
 
   private static tooLarge(size: number, limit: number): CheckOutcome {

@@ -17,7 +17,6 @@ export const OVERRIDES_REFRESH_MS = 2_000;
 export const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 export const LOGIN_MAX_FAILURES = 5;
 export const LOGIN_LOCK_MS = 15 * 60 * 1000;
-export const LOGIN_MAX_TRACKED = 1_000;
 
 export const DEFAULT_MAX_EVENTS = 500;
 export const MAX_EVENTS_PER_POLL = 200;
@@ -27,7 +26,7 @@ export const MAX_PATH_LENGTH = 300;
 export const MAX_UA_LENGTH = 200;
 
 export const DEFAULT_ATTACK_FACTOR = 5;
-export const ATTACK_FALLBACK_RATE_LIMIT = { limit: 60, ttl: 60_000 };
+export const ATTACK_FALLBACK_RATE_LIMIT = { limit: 300, ttl: 60_000 };
 export const ATTACK_FALLBACK_AUTO_BAN = {
   threshold: 10,
   window: 60_000,

@@ -56,7 +56,7 @@ export class AdminConfigMapper {
     overrides: AdminOverrides,
   ): AutoBanConfig | undefined {
     if (overrides.autoBan === null) return undefined;
-    return overrides.autoBan ?? base.autoBan;
+    return overrides.autoBan ? { ...base.autoBan, ...overrides.autoBan } : base.autoBan;
   }
 
   private static tightenRateLimit(rateLimit: RateLimitConfig | undefined, factor: number): RateLimitConfig {

@@ -18,6 +18,10 @@ export interface WindowResult {
 }
 
 export interface ShieldStorage {
+  /** Optional atomic hot path. A string is the active ban expiry in Unix ms. */
+  checkBanAndConsume?(banKey: string, key: string, capacity: number, ttlMs: number): Promise<string | TokenBucketResult>;
+  /** Replay a local ban without shortening a longer ban from another instance. */
+  extendBan?(key: string, expiry: string): Promise<void>;
   increment(key: string, ttlMs: number, by?: number): Promise<CounterResult>;
 
   consumeToken(

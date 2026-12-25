@@ -32,19 +32,22 @@ export class StorageFactory {
     onEvent: ShieldConfig['onEvent'],
   ): ShieldStorage {
     const owned = option.client === undefined;
-    const client = (owned ? StorageFactory.connect(option.url) : option.client) as RedisClient;
+    const client = (owned ? StorageFactory.connect(option.url, option.commandTimeout) : option.client) as RedisClient;
     const storage = new RedisStorage({ client, keyPrefix: option.keyPrefix });
     return new ResilientStorage(storage, {
+      commandTimeout: option.commandTimeout,
+      circuitBreakMs: option.circuitBreakMs,
+      instanceCount: option.instanceCount,
       failOpen: option.failOpen !== false,
       onDispose: owned ? () => StorageFactory.quit(client) : undefined,
       onEvent,
     });
   }
 
-  private static connect(url: string | undefined): unknown {
+  private static connect(url: string | undefined, commandTimeout = 100): unknown {
     if (!url) throw new Error('nestjs-shield: storage.type "redis" needs either `url` or `client`');
     const Redis = StorageFactory.loadRedis();
-    const client = new Redis(url, { maxRetriesPerRequest: 2, enableOfflineQueue: false }) as {
+    const client = new Redis(url, { commandTimeout, maxRetriesPerRequest: 2, enableOfflineQueue: false }) as {
       on?: (event: string, listener: () => void) => void;
     };
     client.on?.('error', () => undefined);

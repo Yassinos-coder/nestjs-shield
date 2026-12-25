@@ -9,10 +9,12 @@ export class EnvConfig {
     const config: ShieldConfig = {
       enabled: EnvConfig.flag(env.SHIELD_ENABLED, true),
       trustProxy: EnvConfig.trustProxy(env.SHIELD_TRUST_PROXY),
+      ipHeader: env.SHIELD_IP_HEADER || undefined,
+      trustedProxies: env.SHIELD_TRUSTED_PROXIES?.split(',').map(value => value.trim()).filter(Boolean),
       storage: EnvConfig.storage(env),
       rateLimit: {
         algorithm: EnvConfig.algorithm(env.SHIELD_ALGORITHM),
-        limit: EnvConfig.number(env.SHIELD_LIMIT, 60),
+        limit: EnvConfig.number(env.SHIELD_LIMIT, 300),
         ttl: EnvConfig.number(env.SHIELD_TTL, 60_000),
       },
       autoBan: {
@@ -42,7 +44,6 @@ export class EnvConfig {
   private static trustProxy(value: string | undefined): TrustProxyOption {
     if (!value) return false;
     if (value === 'cloudflare') return 'cloudflare';
-    if (value === 'true') return true;
     if (value === 'false') return false;
     const hops = Number(value);
     return Number.isInteger(hops) && hops > 0 ? hops : false;

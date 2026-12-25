@@ -4,5 +4,4 @@ export const DEFAULT_PROBE_PATHS: RegExp[] = [
   /^\/(phpmyadmin|pma|myadmin|adminer)(\.php)?(\/|$)/i,
   /^\/(admin|administrator|login|config|setup|install|info|shell|test|backup)\.php$/i,
   /^\/(cgi-bin|vendor\/phpunit|actuator|boaform|HNAP1|solr|jenkins|manager\/html)(\/|$)/i,
-  /\.(sql|bak|old|zip|tar\.gz|env)$/i,
 ];

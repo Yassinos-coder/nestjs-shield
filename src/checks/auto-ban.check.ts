@@ -8,18 +8,16 @@ export class AutoBanCheck {
     ip: string,
     config?: AutoBanConfig,
     checkManualBans = false,
+    knownExpiry?: string,
   ): Promise<CheckOutcome> {
     if (!config && !checkManualBans) return { allowed: true };
     const banKey = `${KEY_BAN}:${ip}`;
-    const raw = await storage.get(banKey);
+    const raw = knownExpiry ?? await storage.get(banKey);
     if (!raw) return { allowed: true };
 
     const expiresAt = Number(raw);
     const remaining = Math.max(0, expiresAt - Date.now());
-    if (remaining <= 0) {
-      await storage.delete(banKey);
-      return { allowed: true };
-    }
+    if (remaining <= 0) return { allowed: true };
     return {
       allowed: false,
       layer: 'auto-ban',
@@ -33,6 +31,7 @@ export class AutoBanCheck {
     storage: ShieldStorage,
     ip: string,
     config?: AutoBanConfig,
+    observe?: () => boolean,
   ): Promise<number | null> {
     if (!config) return null;
     const violationsKey = `${KEY_VIOLATIONS}:${ip}`;
@@ -40,6 +39,7 @@ export class AutoBanCheck {
     // The counter is atomic, so only one of many simultaneous violations sees the threshold itself. The others must not
     // ban again: each extra ban doubled the next one.
     if (count !== config.threshold) return null;
+    if (observe?.()) return null;
     // Requests already past the ban check can fill a fresh counter while the ban is being written.
     if (await storage.get(`${KEY_BAN}:${ip}`)) return null;
 

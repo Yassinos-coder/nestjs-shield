@@ -32,13 +32,23 @@ type RedisLike = {
   [k: string]: unknown;
 };
 
+const SERVER_TIME = `
+if redis.replicate_commands then redis.replicate_commands() end
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+`;
+
 const TOKEN_BUCKET_LUA = `
+${SERVER_TIME}
+if KEYS[2] then
+  local expiry = redis.call('GET', KEYS[2])
+  if expiry and tonumber(expiry) > now then return expiry end
+end
 local key = KEYS[1]
 local capacity = tonumber(ARGV[1])
 local refillPerMs = tonumber(ARGV[2])
 local cost = tonumber(ARGV[3])
-local now = tonumber(ARGV[4])
-local ttlMs = tonumber(ARGV[5])
+local ttlMs = tonumber(ARGV[4])
 
 local data = redis.call('HMGET', key, 'tokens', 'last')
 local tokens = tonumber(data[1])
@@ -74,8 +84,8 @@ const LEAKY_BUCKET_LUA = `
 local key = KEYS[1]
 local capacity = tonumber(ARGV[1])
 local leakPerMs = tonumber(ARGV[2])
-local now = tonumber(ARGV[3])
-local ttlMs = tonumber(ARGV[4])
+${SERVER_TIME}
+local ttlMs = tonumber(ARGV[3])
 
 local data = redis.call('HMGET', key, 'level', 'last')
 local level = tonumber(data[1])
@@ -170,12 +180,15 @@ local weight = tonumber(ARGV[3])
 local resetMs = tonumber(ARGV[4])
 
 local prevCount = tonumber(redis.call('GET', prev) or '0')
-local curCount = redis.call('INCR', cur)
-redis.call('PEXPIRE', cur, ttlMs * 2)
+local curCount = tonumber(redis.call('GET', cur) or '0') + 1
 
 local weighted = math.ceil(prevCount * weight + curCount)
 local allowed = 0
-if weighted <= limit then allowed = 1 end
+if weighted <= limit then
+  allowed = 1
+  redis.call('INCR', cur)
+  redis.call('PEXPIRE', cur, ttlMs * 2)
+end
 
 return { allowed, weighted, resetMs }
 `;
@@ -211,6 +224,22 @@ export class RedisStorage implements ShieldStorage {
     };
   }
 
+  async extendBan(key: string, expiry: string): Promise<void> {
+    await this.client.eval(`${SERVER_TIME}
+      local expiry = tonumber(ARGV[1])
+      if expiry > now and expiry > tonumber(redis.call('GET', KEYS[1]) or '0') then
+        redis.call('SET', KEYS[1], ARGV[1], 'PX', expiry - now)
+      end`, 1, this.k(key), expiry);
+  }
+
+  async checkBanAndConsume(banKey: string, key: string, capacity: number, ttlMs: number): Promise<string | TokenBucketResult> {
+    const result = await this.runScript('shieldBanToken', TOKEN_BUCKET_LUA, [this.k(key), this.k(banKey)],
+      [capacity, capacity / ttlMs, 1, ttlMs * 2]);
+    if (typeof result === 'string') return result;
+    const [allowed, remaining, resetMs] = result as number[];
+    return { allowed: allowed === 1, remaining, resetMs, limit: capacity };
+  }
+
   async consumeToken(
     key: string,
     capacity: number,
@@ -223,7 +252,6 @@ export class RedisStorage implements ShieldStorage {
       capacity,
       refillPerMs,
       cost,
-      Date.now(),
       ttlMs,
     ])) as [number, number, number];
     return {
@@ -302,7 +330,6 @@ export class RedisStorage implements ShieldStorage {
     const res = (await this.runScript('shieldLeakyBucket', LEAKY_BUCKET_LUA, [k], [
       capacity,
       leakPerMs,
-      Date.now(),
       ttlMs,
     ])) as [number, number, number];
     return {
@@ -343,7 +370,7 @@ export class RedisStorage implements ShieldStorage {
   }
 
   async incrementConcurrent(key: string): Promise<number> {
-    const k = this.k(`burst:${key}`);
+    const k = this.k(key);
     const next = await this.runScript('shieldBurstIncrement', BURST_INCREMENT_LUA, [k], [
       BURST_LEASE_TTL_MS,
     ]);
@@ -351,13 +378,13 @@ export class RedisStorage implements ShieldStorage {
   }
 
   async decrementConcurrent(key: string): Promise<number> {
-    const k = this.k(`burst:${key}`);
+    const k = this.k(key);
     const next = await this.runScript('shieldBurstDecrement', BURST_DECREMENT_LUA, [k], []);
     return Math.max(0, Number(next));
   }
 
   async refreshConcurrent(key: string, ttlMs: number): Promise<void> {
-    await this.client.pexpire(this.k(`burst:${key}`), ttlMs);
+    await this.client.pexpire(this.k(key), ttlMs);
   }
 
   private k(key: string): string {
@@ -373,6 +400,7 @@ export class RedisStorage implements ShieldStorage {
     if (this.commandsDefined) return;
     if (typeof this.client.defineCommand !== 'function') return;
     try {
+      this.client.defineCommand('shieldBanToken', { numberOfKeys: 2, lua: TOKEN_BUCKET_LUA });
       this.client.defineCommand('shieldTokenBucket', { numberOfKeys: 1, lua: TOKEN_BUCKET_LUA });
       this.client.defineCommand('shieldLeakyBucket', { numberOfKeys: 1, lua: LEAKY_BUCKET_LUA });
       this.client.defineCommand('shieldSlidingLog', { numberOfKeys: 1, lua: SLIDING_LOG_LUA });

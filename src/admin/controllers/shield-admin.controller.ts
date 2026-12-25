@@ -46,11 +46,11 @@ export class ShieldAdminController {
   ) {}
 
   @Get()
-  page(@Req() req: AnyRequest, @Res({ passthrough: true }) res: AnyResponse): string {
+  async page(@Req() req: AnyRequest, @Res({ passthrough: true }) res: AnyResponse): Promise<string> {
     const nonce = randomBytes(16).toString('base64');
     this.setPageHeaders(res, nonce);
 
-    const state = this.auth.pageState(req);
+    const state = await this.auth.pageState(req);
     if (state === 'disabled') {
       AdminHttpUtil.setStatus(res, 404);
       return renderErrorPage(nonce, 'Not found', ['Cannot GET /shield/admin']);
@@ -69,20 +69,20 @@ export class ShieldAdminController {
 
   @Post('login')
   @HttpCode(200)
-  login(
+  async login(
     @Req() req: AnyRequest,
     @Res({ passthrough: true }) res: AnyResponse,
     @Body() body: unknown,
-  ): { ok: true } {
-    this.auth.login(req, res, body);
+  ): Promise<{ ok: true }> {
+    await this.auth.login(req, res, body);
     return { ok: true };
   }
 
   @Post('logout')
   @HttpCode(200)
   @UseGuards(AdminSessionGuard)
-  logout(@Req() req: AnyRequest, @Res({ passthrough: true }) res: AnyResponse): { ok: true } {
-    this.auth.logout(req, res);
+  async logout(@Req() req: AnyRequest, @Res({ passthrough: true }) res: AnyResponse): Promise<{ ok: true }> {
+    await this.auth.logout(req, res);
     return { ok: true };
   }
 
