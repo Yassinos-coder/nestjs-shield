@@ -149,3 +149,77 @@ test('dashboard shares failed attempts and logout revokes signed cookies', async
   for (let i = 0; i < 5; i++) await assert.rejects(auth.login(req, res, { ...body, password: 'wrong' }), { status: 401 });
   await assert.rejects(other.login(req, res, body), { status: 429 });
 });
+
+test('CIDR reload rejects an invalid snapshot without partially changing IP policy', async () => {
+  const { RulesSyncService } = require('../dist/rules/rules-sync.service');
+  let rules = { blacklist: { cidrs: ['203.0.113.0/24'] } };
+  const config = { rules: { load: () => rules } };
+  const sync = new RulesSyncService(config);
+  const engine = new ShieldEngine(config, new MemoryStorage());
+  await sync.onModuleInit();
+  try {
+    assert.equal((await engine.run(req, res)).allowed, false);
+    rules = { whitelist: { ips: [req.ip] }, blacklist: { cidrs: ['invalid'] } };
+    await sync.refresh();
+    assert.equal((await engine.run(req, res)).allowed, false);
+    rules = { whitelist: { cidrs: ['203.0.113.0/24'] } };
+    await sync.refresh();
+    assert.equal((await engine.run(req, res)).allowed, true);
+  } finally {
+    sync.onModuleDestroy();
+  }
+});
+
+test('split ban storage shares violation counts and escalation across services', async t => {
+  const bans = new MemoryStorage();
+  const config = { autoBan: { ...autoBan, threshold: 2 }, banStorage: bans };
+  const stores = [StorageFactory.build(config), StorageFactory.build(config)];
+  t.after(() => Promise.all(stores.map(s => s.dispose())));
+  const [a,b] = stores.map(s => new ShieldService(config, s));
+  assert.equal(await a.recordViolation(req.ip), false);
+  assert.equal(await b.recordViolation(req.ip), true);
+  assert.ok(await a.isBanned(req.ip));
+  assert.equal((await b.listBans()).bans.length, 1);
+  await a.unban(req.ip);
+  assert.equal(await b.isBanned(req.ip), false);
+});
+
+test('observing auto-ban reports the threshold without creating a ban', async () => {
+  const events = [];
+  const storage = new MemoryStorage();
+  const config = { autoBan, observeOnly: ['auto-ban'], onEvent: e => events.push(e) };
+  const service = new ShieldService(config, storage);
+  assert.equal(await service.recordViolation(req.ip, 'probe'), false);
+  assert.equal(events[0].layer, 'auto-ban');
+  assert.equal(await service.isBanned(req.ip), false);
+  config.autoBan = { ...autoBan, on: [] };
+  assert.equal(await service.recordViolation(req.ip, 'probe'), false);
+  assert.equal(events.length, 1);
+});
+
+test('bounded counters never evict active leases or login lockouts', async () => {
+  const storage = new MemoryStorage({ maxKeys: 1 });
+  assert.equal(await storage.incrementConcurrent('first'), 1);
+  assert.ok(await storage.incrementConcurrent('other') > 1);
+  assert.equal(await storage.incrementConcurrent('first'), 2);
+  const key = 'shield:admin:login:one';
+  await storage.increment(key, 60000);
+  await storage.increment('shield:admin:login:two', 60000);
+  await storage.increment('other', 60000);
+  assert.equal((await storage.increment(key, 60000)).count, 2);
+});
+
+test('middleware handles unmatched requests, skips health checks and sends throttling headers', async () => {
+  const { Shield } = require('../dist');
+  let middleware;
+  Shield.applyTo({ use: handler => middleware = handler }, { rateLimit: { ...rateLimit, standardHeaders: 'draft-6' } });
+  const headers = {};
+  let allowed = 0;
+  const next = error => { assert.ifError(error); allowed++; };
+  const response = { setHeader: (k,v) => headers[k] = v, end: body => assert.equal(JSON.parse(body).layer, 'rate-limit') };
+  for (const url of ['/health', '/missing', '/other']) await middleware({ ...req, url }, response, next);
+  assert.equal(allowed, 2);
+  assert.equal(response.statusCode, 429);
+  assert.equal(headers['X-RateLimit-Limit'], '1');
+  assert.ok(Number(headers['Retry-After']) > 0);
+});
