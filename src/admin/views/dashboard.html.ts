@@ -326,7 +326,7 @@ function banButton(ip){
     btn.addEventListener('click',()=>run(()=>api('/api/bans/'+encodeURIComponent(ip),'DELETE'),'Unbanned '+ip,false).then(refreshBans));
   }else{
     btn.textContent='Ban';
-    btn.addEventListener('click',()=>{if(confirm('Ban '+ip+' for 60 minutes?'))run(()=>api('/api/bans','POST',{ip:ip,minutes:60}),'Banned '+ip,false).then(refreshBans)});
+    btn.addEventListener('click',()=>{if(confirm('Ban '+ip+(ip.includes(':')?' and its IPv6 /64':'')+' for 60 minutes?'))run(()=>api('/api/bans','POST',{ip:ip,minutes:60}),'Banned '+ip,false).then(refreshBans)});
   }
   return btn;
 }
@@ -350,9 +350,9 @@ function topList(id,items,withBan){
 
 function fillForms(s){
   const rl=s.rateLimit;
-  $('rlOn').checked=!!rl;$('rlLimit').value=rl?rl.limit:60;$('rlTtl').value=rl?Math.round(rl.ttl/1000):60;$('rlAlgo').value=(rl&&rl.algorithm)||'';
+  $('rlOn').checked=!!rl;$('rlLimit').value=rl?rl.limit:300;$('rlTtl').value=rl?Math.round(rl.ttl/1000):60;$('rlAlgo').value=(rl&&rl.algorithm)||'';
   const ab=s.autoBan;
-  $('abOn').checked=!!ab;$('abThreshold').value=ab?ab.threshold:5;$('abWindow').value=ab?Math.round(ab.window/1000):60;$('abBan').value=ab?Math.round(ab.banDuration/1000):300;
+  $('abOn').checked=!!ab;$('abThreshold').value=ab?ab.threshold:10;$('abWindow').value=ab?Math.round(ab.window/1000):60;$('abBan').value=ab?Math.round(ab.banDuration/1000):300;
   $('wl').value=joinList(s.whitelist);$('bl').value=joinList(s.blacklist);
 }
 async function loadState(){

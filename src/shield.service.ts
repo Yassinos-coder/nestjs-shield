@@ -76,13 +76,14 @@ export class ShieldService {
     EventUtil.emit(this.config.onEvent, { type: 'unban', at: Date.now(), ip });
   }
 
-  async recordViolation(ip: string, source: 'auto' | 'probe' = 'auto'): Promise<boolean> {
+  async recordViolation(ip: string, source: 'auto' | 'probe' = 'auto', config = this.config): Promise<boolean> {
     if (source === 'probe') {
-      if (this.config.autoBan?.on && !this.config.autoBan.on.includes('probe')) return false;
-      if (EventUtil.observe(this.config, ip, 'probe', 'Scanner path returned 404')) return false;
+      if (IpUtil.matches(ip, config.whitelist?.ips, config.whitelist?.cidrs)) return false;
+      if (config.autoBan?.on && !config.autoBan.on.includes('probe')) return false;
+      if (EventUtil.observe(config, ip, 'probe', 'Scanner path returned 404')) return false;
     }
-    const durationMs = await AutoBanCheck.recordViolation(this.storage, IpUtil.tracker(ip), this.config.autoBan,
-      () => EventUtil.observe(this.config, ip, 'auto-ban', 'Ban threshold reached'));
+    const durationMs = await AutoBanCheck.recordViolation(this.storage, IpUtil.tracker(ip), config.autoBan,
+      () => EventUtil.observe(config, ip, 'auto-ban', 'Ban threshold reached'));
     if (durationMs === null) return false;
     EventUtil.emit(this.config.onEvent, { type: 'ban', at: Date.now(), ip, durationMs, source });
     return true;

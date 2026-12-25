@@ -66,6 +66,11 @@ export class ShieldEngine {
     return this.config;
   }
 
+  /** Include live dashboard overrides for decisions outside the route guard. */
+  effectiveConfig(): ShieldConfig {
+    return this.runtime?.isActive() ? this.runtime.effectiveConfig(this.config) : this.config;
+  }
+
   getStorage(): ShieldStorage {
     return this.storage;
   }
@@ -111,7 +116,7 @@ export class ShieldEngine {
     if (this.isSkippedPath(req)) return { allowed: true, ip: '' };
 
     const runtime = this.runtime?.isActive() ? this.runtime : undefined;
-    const config = runtime ? runtime.effectiveConfig(this.config) : this.config;
+    const config = this.effectiveConfig();
 
     const policy = overrides.rateLimit?.failPolicy ?? config.rateLimit?.failPolicy;
     const evaluate = () => this.evaluate(req, res, overrides, config, runtime !== undefined);
@@ -338,7 +343,7 @@ export class ShieldEngine {
   ): ShieldConfig['rateLimit'] {
     if (!config.rateLimit && !overrides.rateLimit) return undefined;
     if (overrides.rateLimit) {
-      return { ...(config.rateLimit ?? {}), ...overrides.rateLimit };
+      return { ...config.rateLimit, ...overrides.rateLimit };
     }
     return config.rateLimit;
   }

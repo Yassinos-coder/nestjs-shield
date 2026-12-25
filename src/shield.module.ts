@@ -134,6 +134,6 @@ export class ShieldModule implements OnModuleInit, OnApplicationBootstrap, OnMod
       this.logger.warn('`probes` needs the Express adapter; it was skipped');
       return;
     }
-    instance.use(createProbeMiddleware(this.service, probes));
+    instance.use(createProbeMiddleware(this.service, probes, this.engine));
   }
 }

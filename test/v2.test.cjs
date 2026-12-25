@@ -39,7 +39,7 @@ test('observe layers independently without banning, delaying or masking later de
 test('probe middleware waits for 404 and respects exclusions and real downloads', async () => {
   const hits = [];
   const middleware = createProbeMiddleware({ resolveIp: () => req.ip, recordViolation: async ip => hits.push(ip) },
-    { exclude: ['/wp-admin*'] });
+    { exclude: ['/wp-admin*'] }, new ShieldEngine({ autoBan }, new MemoryStorage()));
   for (const [url, statusCode] of [['/exports/report.zip',404], ['/files/schema.sql',404], ['/actuator/health',200],
     ['/wp-admin',404], ['/.env',403], ['/.env?x',404]]) {
     const response = new EventEmitter();
